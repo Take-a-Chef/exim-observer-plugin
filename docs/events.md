@@ -40,3 +40,19 @@ failure, local delivery deferral and removal of the outstanding recipient.
 
 [MESSAGE_ACCEPTED](adr/0006-acceptance.md) follows successful spool close
 on both releases. It is separate from the per-recipient delivery callbacks.
+
+## Negotiated attributes
+
+With EVENT_DETAILS, use the original one-based recipient position where
+known (zero means unresolved). Delivery events include transport, message
+bytes, address attempt duration in microseconds, network family (zero for
+local or unknown), errno, available 4xx codes and TLS details. These bytes
+measure message volume per delivery, not protocol overhead. ACL failures
+carry the reply code. A msg:retry reports next_try for a retry record.
+Several routing or host records may apply to one message. It is not a
+guaranteed time of delivery.
+
+Acceptance includes logged size, recipient count, authentication presence,
+TLS and the available SPF, DKIM and DMARC status variables. The observer
+does not run checks. Unloaded modules and missing results give unknown.
+No credential, user name, recipient address or free-form SMTP text is added.

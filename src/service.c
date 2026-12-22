@@ -95,7 +95,7 @@ static exob_field text_field(uint16_t tag, const char *value) {
 }
 
 static void submit(const char *path, uid_t uid, const char *name, const char *id,
-                   const char *tracking) {
+                   const char *tracking, const char *details) {
     struct sockaddr_un addr = {0};
     struct timespec now;
     if (!address_for(&addr, path, "submit.sock") || clock_gettime(CLOCK_REALTIME, &now) < 0)
@@ -109,6 +109,8 @@ static void submit(const char *path, uid_t uid, const char *name, const char *id
         f.fields[f.field_count++] = text_field(EXOB_FIELD_EXIM_ID, id);
     f.fields[f.field_count++] = (exob_field){EXOB_FIELD_TIMESTAMP, 8, (const uint8_t *)&stamp};
     f.fields[f.field_count++] = text_field(EXOB_FIELD_NATIVE_NAME, name);
+    if (details && *details)
+        f.fields[f.field_count++] = text_field(EXOB_FIELD_DETAILS, details);
     uint8_t wire[512];
     size_t n = 0;
     if (exob_encode(&f, wire, sizeof(wire), &n) != EXOB_ERROR_OK)
@@ -122,9 +124,9 @@ static void submit(const char *path, uid_t uid, const char *name, const char *id
 }
 
 void observer_submit(const char *path, uid_t uid, const char *name, const char *id,
-                     const char *tracking) {
+                     const char *tracking, const char *details) {
     int saved = errno;
-    submit(path, uid, name, id, tracking);
+    submit(path, uid, name, id, tracking, details);
     errno = saved;
 }
 
@@ -339,7 +341,8 @@ int observer_forward(const char *directory, const char *agent, bool durable) {
     if (listener < 0)
         return 1;
     observer_event_socket state = OBSERVER_EVENT_SOCKET_INIT;
-    state.offered = EXOB_CAP_EVENTS | EXOB_CAP_NATIVE_EVENTS | EXOB_CAP_TRACKING;
+    state.offered =
+        EXOB_CAP_EVENTS | EXOB_CAP_NATIVE_EVENTS | EXOB_CAP_TRACKING | EXOB_CAP_EVENT_DETAILS;
     if (durable)
         state.offered |= EXOB_CAP_DURABLE_EVENTS;
     time_t last_report = 0;
@@ -401,6 +404,9 @@ int observer_forward(const char *directory, const char *agent, bool durable) {
         out.fields[out.field_count++] = *stamp;
         if (!accepted)
             out.fields[out.field_count++] = *name;
+        const exob_field *details = observer_field(&in, EXOB_FIELD_DETAILS);
+        if (details && (durable || (state.negotiated & EXOB_CAP_EVENT_DETAILS)))
+            out.fields[out.field_count++] = *details;
         if (durable) {
             if (!persist(dir, &pending, &out))
                 return 1;

@@ -255,3 +255,11 @@ set queue_name_dest and check the native move result. Address changes use
 queue_action with MSG_EDIT_SENDER or MSG_ADD_RECIPIENT. Give-up uses
 deliver_message with give_up true. The envelope uses received_time,
 recipients_list and tree_search(tree_nonrecipients) under the data lock.
+
+Patch 0015 on both releases scopes observer_delivery_address to synchronous
+delivery and address deferral callbacks. It borrows address_item parent,
+delivery_time, host_used, transport, errno and TLS fields. No borrowed pointer
+survives dispatch. The acceptance hook reports receive_msg's logged msg_size.
+smtp_handle_acl_fail reports the final code after smtp_message_code.
+retry_update reports next_try after successful dbfn_write. Module status is
+read only from already loaded misc-module var_entry string pointers.

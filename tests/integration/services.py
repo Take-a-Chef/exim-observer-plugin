@@ -105,13 +105,14 @@ def check_events(exim, out, config, session):
                         kind, initial, fields = receive(peer)
                         assert (kind, initial) == (R.MSG_HELLO, 0)
                         caps = R.CAP_EVENTS | R.CAP_NATIVE_EVENTS
-                        assert fields[R.FIELD_CAPABILITIES] == number(caps | R.CAP_TRACKING)
+                        assert fields[R.FIELD_CAPABILITIES] == number(caps | R.CAP_TRACKING | R.CAP_EVENT_DETAILS)
                         if tracking:
-                            caps |= R.CAP_TRACKING
+                            caps |= R.CAP_TRACKING | R.CAP_EVENT_DETAILS
                         peer.sendall(packet(R.MSG_HELLO_ACK, {
                             R.FIELD_SELECTED_VERSION: VERSION, R.FIELD_CAPABILITIES: number(caps)
                         }))
                         names = []
+                        positions = set()
                         while b"msg:complete" not in names:
                             kind, current, fields = receive(peer)
                             seq += 1
@@ -127,7 +128,17 @@ def check_events(exim, out, config, session):
                                 name = fields[R.FIELD_NATIVE_NAME]
                             if name.startswith((b"proc:", b"msg:")):
                                 assert fields[R.FIELD_EXIM_ID] == mid.encode(), (name,fields)
+                            if not tracking:
+                                assert R.FIELD_DETAILS not in fields
+                            elif name in (b"msg:delivery",b"msg:accepted"):
+                                details = dict(v.split("=",1) for v in fields[R.FIELD_DETAILS].decode().split())
+                                assert int(details["bytes"]) > 0
+                                if name == b"msg:delivery":
+                                    positions.add(details["recipient"])
+                                else:
+                                    assert details["recipients"] == "2"
                             names.append(name)
+                        assert positions == ({"1","2"} if tracking else set()), positions
                         assert names.count(b"msg:accepted") == 1
                         assert names.index(b"msg:accepted") < names.index(b"proc:deliver")
                         assert names.count(b"msg:delivery") == 2 and b"proc:deliver" in names

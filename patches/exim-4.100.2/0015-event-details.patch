@@ -1,0 +1,90 @@
+--- a/src/globals.c
++++ b/src/globals.c
+@@ -1151,4 +1151,5 @@
+ uschar *queue_domains          = NULL;
+ int     queue_interval         = -1;
++const address_item *observer_delivery_address = NULL;
+ const uschar *queue_name       = US"";
+ uschar *queue_name_dest        = NULL;
+--- a/src/globals.h
++++ b/src/globals.h
+@@ -690,4 +690,5 @@
+ extern int     max_received_linelength;/* What it says */
+ extern int     max_username_length;    /* For systems with broken getpwnam() */
++extern const address_item *observer_delivery_address;
+ extern int     message_age;            /* In seconds */
+ extern uschar *message_body;           /* Start of message body for filter */
+--- a/src/deliver.c
++++ b/src/deliver.c
+@@ -890,4 +890,6 @@
+ const uschar * save_tn = transport_name;
+ const int      save_port =   deliver_host_port;
++const address_item * observed = observer_delivery_address;
++observer_delivery_address = addr;
+ 
+ router_name =    addr->router ? addr->router->drinst.name : NULL;
+@@ -921,4 +923,5 @@
+   }
+ 
++observer_delivery_address = observed;
+ deliver_host_port =    save_port;
+ deliver_host_address = save_address;
+@@ -1669,5 +1672,8 @@
+ else if (result == DEFER || result == PANIC)
+   {
++  const address_item * observed = observer_delivery_address;
++  observer_delivery_address = addr;
+   misc_mod_event(US"msg:address:defer", NULL);
++  observer_delivery_address = observed;
+   if (result == PANIC) logflags |= LOG_PANIC;
+ 
+--- a/src/smtp_in.c
++++ b/src/smtp_in.c
+@@ -3220,6 +3220,4 @@
+ if (drop) rc = FAIL;
+ 
+-misc_mod_event(rc == FAIL ? US"smtp:reject" : US"smtp:defer", NULL);
+-
+ /* Set the default SMTP code, and allow a user message to change it. */
+ 
+@@ -3227,4 +3225,5 @@
+ smtp_message_code(&smtp_code, &codelen, &user_msg, &log_msg,
+   where != ACL_WHERE_VRFY);
++misc_mod_event(rc == FAIL ? US"smtp:reject" : US"smtp:defer", smtp_code);
+ 
+ /* Get info for logging.
+@@ -3700,4 +3699,5 @@
+       sender_host_auth_pubname  = au->public_name;
+       authentication_failed = FALSE;
++      misc_mod_event(US"auth:success", NULL);
+       authenticated_fail_id = NULL;   /* Impossible to already be set? */
+ 
+--- a/src/retry.c
++++ b/src/retry.c
+@@ -930,5 +930,12 @@
+         if (dbfn_write(dbm_file, rti->key, retry_record,
+ 		      sizeof(dbdata_retry) + message_length) != 0)
+-	  DEBUG(retry) debug_printf_indent("retry record write failed\n");
++	  { DEBUG(retry) debug_printf_indent("retry record write failed\n"); }
++        else
++          {
++          uschar next_attempt[32];
++          snprintf(CS next_attempt, sizeof(next_attempt), "%lld",
++            (long long)retry_record->next_try);
++          misc_mod_event(US"msg:retry", next_attempt);
++          }
+ 
+ 	if (!exim_lockfile_needed())
+--- a/src/receive.c
++++ b/src/receive.c
+@@ -4656,5 +4656,9 @@
+     }
+   else if (message_id[0] && !host_checking && !blackholed_by)
+-    misc_mod_event(US"msg:accepted", message_id);
++    {
++    uschar bytes[32];
++    snprintf(CS bytes, sizeof(bytes), "%d", msg_size);
++    misc_mod_event(US"msg:accepted", bytes);
++    }
+   spool_data_file = NULL;
+   }
