@@ -77,3 +77,9 @@ test-tls: tls-openssl tls-gnutls
 tls-openssl tls-gnutls: tls-%: check-protocol
 	python3 scripts/build-exim.py --version $(EXIM_VERSION) --cc gcc --source-root $(EXIM_SOURCE_ROOT) --protocol-root $(PROTOCOL_ROOT) --tls $*
 	PROTOCOL_ROOT=$(PROTOCOL_ROOT) python3 tests/integration/tls.py $(EXIM_VERSION)-gcc-$*
+	PROTOCOL_ROOT=$(PROTOCOL_ROOT) python3 tests/integration/tls.py $(EXIM_VERSION)-gcc-$*
+
+.PHONY: pin
+# Accept the reviewed protocol commit checked out beside this repository.
+pin:
+	python3 $(PROTOCOL_ROOT)/tools/pin-siblings.py

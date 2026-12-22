@@ -29,6 +29,7 @@ libgdbm-dev, libpcre2-dev and python3-yaml; select clang-format-18 on PATH.
 Use a sibling protocol checkout at protocol.lock.json's revision. `make
 check-protocol` rejects a different revision or modified tracked files. Changing
 the lock requires a reviewed protocol change and vector compatibility checks.
+After that review, `make pin` updates the lock and the contract link.
 
 Exim 4.100.2 is the minimum and default release. Exim 4.100.3 is also pinned.
 To qualify a newer version,
