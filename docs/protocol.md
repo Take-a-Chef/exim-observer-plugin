@@ -55,3 +55,18 @@ Only `observer_inspection = true` enables message headers, body and, when
 message_logs is enabled, message log reads in chunks up to 32768 bytes. Treat
 these bytes as private untrusted data. Busy messages can be queried later.
 All switches default off. See [ADR 0008](adr/0008-control.md).
+
+## Changing the queue
+
+Enable `observer_mutations = true` only for an authorized local agent.
+This is independent of inspection. Freeze, thaw and removal call native
+queue_action. Removal is destructive, including native cleanup of incomplete
+messages. Retry and force additionally require `deliver_drop_privilege = true`
+and a delivery configuration that works with the unprivileged account.
+
+Retry runs a normal attempt. Force overrides retry timing and hold_domains
+without requesting a manual thaw. Native expiry and automatic thaw rules still
+apply. Success indicates an attempt, with final results in Exim logs and events.
+Use a fresh random 32-character lowercase hexadecimal operation_id per logical
+change. Reuse it across connection failures. Read [ADR 0009](adr/0009-mutations.md)
+for replay, storage and reconciliation requirements.

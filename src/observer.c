@@ -9,6 +9,7 @@
 static uschar *observer_directory_path;
 static BOOL observer_control = FALSE;
 static BOOL observer_inspection = FALSE;
+static BOOL observer_mutations = FALSE;
 static BOOL observer_tracking = FALSE;
 static char tracking_id[33];
 static BOOL observer_enabled = FALSE;
@@ -77,7 +78,8 @@ static int observer_service(const uschar *mode) {
     if (!observer_enabled || !observer_directory_path)
         return 1;
     if (observer_control && strcmp((const char *)mode, "Control") == 0)
-        return observer_control_service((const char *)observer_directory_path, observer_inspection);
+        return observer_control_service((const char *)observer_directory_path, observer_inspection,
+                                        observer_mutations);
     if (strcmp((const char *)mode, "Events") != 0)
         return 1;
     return observer_forward((const char *)observer_directory_path,
@@ -90,6 +92,7 @@ static optionlist observer_options[] = {
     {"observer_enabled", opt_bool, {&observer_enabled}},
     {"observer_events_socket", opt_stringptr, {&observer_events_socket}},
     {"observer_inspection", opt_bool, {&observer_inspection}},
+    {"observer_mutations", opt_bool, {&observer_mutations}},
     {"observer_tracking", opt_bool, {&observer_tracking}},
 };
 

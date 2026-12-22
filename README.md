@@ -12,10 +12,11 @@ to a local agent with a durable per-server sequence. Rebuild all misc modules
 for the private OBS3 ABI. See [compatibility](COMPATIBILITY.md).
 
 The optional [control service](docs/protocol.md#local-queue-service) provides
-queue queries and separately enabled message inspection.
+queue queries, message inspection and [queue changes](docs/protocol.md#changing-the-queue).
+Each feature defaults off.
 
 Exim → native C plugin → Exim Observer Protocol → separate observer agent.
-No Go runtime, HTTP service, database, WAL, or central processing runs inside Exim.
+No Go runtime, HTTP service, database or central processing runs inside Exim.
 The protocol codec is a reviewed external C dependency, not a private wire format.
 
 ## Development

@@ -223,3 +223,10 @@ spool_open_datafile, message_subdir, spool_read_header, header_list,
 f.deliver_freeze, spool_data_start_offset, message_logs and spool_fname as
 described above. The page scan checks both lengths from local_scan.h without
 allocating regex match data per entry. See [ADR 0008](adr/0008-control.md).
+
+Patch 0011 adds the mutation option in readconf.c on both releases. The
+isolated worker maps freeze, thaw and remove to queue_action with MSG_FREEZE,
+MSG_THAW and MSG_REMOVE, respectively. It passes forced=false for retry,
+forced=true for force and give_up=false in both deliver_message calls.
+It requires deliver_drop_privilege and checks DELIVER_ATTEMPTED_NORMAL.
+See [ADR 0009](adr/0009-mutations.md).

@@ -8,7 +8,7 @@ import shutil
 import subprocess
 from pathlib import Path
 from services import check_events
-from control import check_control
+from control import check_control, check_mutations
 
 ROOT = Path(__file__).resolve().parents[2]
 SESSION = "EHLO client.test\r\nMAIL FROM:<sender@example.test>\r\nRCPT TO:<one@observer.test>\r\nRCPT TO:<two@observer.test>\r\nDATA\r\nFrom: sender@example.test\r\nTo: one@observer.test, two@observer.test\r\nSubject: =?UTF-8?Q?observer=20smoke?=\r\n\r\nhello\r\n.\r\nQUIT\r\n"
@@ -217,6 +217,7 @@ def main():
     check_config_syntax(exim, out, config)
     check_events(exim, out, config, SESSION)
     check_control(exim, out, config, SESSION)
+    check_mutations(exim, out, config, SESSION)
     print(
         a.version,
         a.cc,

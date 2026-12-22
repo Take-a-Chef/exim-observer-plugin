@@ -242,6 +242,87 @@ static uint16_t inspect_message(reply *out, uint16_t kind, const uschar *id, uin
     return EXOB_ERROR_OK;
 }
 
+static bool perform_action(uint16_t kind, const uschar *id) {
+    switch (kind) {
+    case EXOB_MSG_MESSAGE_FREEZE:
+        return queue_action(id, MSG_FREEZE, NULL, 0, 0);
+    case EXOB_MSG_MESSAGE_THAW:
+        return queue_action(id, MSG_THAW, NULL, 0, 0);
+    case EXOB_MSG_MESSAGE_REMOVE:
+        return queue_action(id, MSG_REMOVE, NULL, 0, 0);
+    case EXOB_MSG_MESSAGE_RETRY:
+    case EXOB_MSG_MESSAGE_FORCE_DELIVERY:
+        return deliver_drop_privilege &&
+               deliver_message(id, kind == EXOB_MSG_MESSAGE_FORCE_DELIVERY, FALSE) ==
+                   DELIVER_ATTEMPTED_NORMAL;
+    default:
+        return false;
+    }
+}
+
+static uint16_t replay(int dir, const char *path, const char *binding, size_t length) {
+    int fd = openat(dir, path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
+    if (fd < 0)
+        return EXOB_ERROR_TEMPORARY_ERROR;
+    struct stat st;
+    char record[64];
+    ssize_t n = read(fd, record, sizeof(record));
+    if (fstat(fd, &st) < 0 || !S_ISREG(st.st_mode) || st.st_uid != geteuid() ||
+        (st.st_mode & 0777u) != 0600u || n != st.st_size || n < 1)
+        return EXOB_ERROR_TEMPORARY_ERROR;
+    if ((size_t)n < length && !memchr(record, '\n', (size_t)n))
+        return EXOB_ERROR_TEMPORARY_ERROR;
+    if ((size_t)n < length || memcmp(record, binding, length) != 0)
+        return EXOB_ERROR_INVALID_REQUEST;
+    return (size_t)n == length + 1 && record[length] == '+' ? EXOB_ERROR_OK
+                                                            : EXOB_ERROR_TEMPORARY_ERROR;
+}
+
+/* Publish the binding before invoking Exim. A missing result is never safe to retry. */
+static uint16_t mutate(int dir, int peer, const exob_frame *in, reply *out, const uschar *id) {
+    const exob_field *token = observer_field(in, EXOB_FIELD_OPERATION_ID);
+    char path[36] = "op-";
+    memcpy(path + 3, token->value, 32);
+    char binding[48];
+    int length = snprintf(binding, sizeof(binding), "%u %s\n", (unsigned)in->type, id);
+    if (length < 1 || (size_t)length >= sizeof(binding))
+        return EXOB_ERROR_INTERNAL_ERROR;
+    out->frame.fields[out->frame.field_count++] = *token;
+    int fd = openat(dir, path, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600);
+    if (fd < 0) {
+        if (errno == EEXIST)
+            return replay(dir, path, binding, (size_t)length);
+        return EXOB_ERROR_TEMPORARY_ERROR;
+    }
+    if (write(fd, binding, (size_t)length) != length || fsync(fd) < 0 || fsync(dir) < 0)
+        return EXOB_ERROR_TEMPORARY_ERROR;
+    /* Native delivery may fork transports or exit. Keep control descriptors out of that tree. */
+    enum { ACTION_OK = 90, ACTION_FAILED = 91 };
+    pid_t pid = exim_fork(CUS "observer queue action");
+    if (pid < 0)
+        return EXOB_ERROR_TEMPORARY_ERROR;
+    if (!pid) {
+        close(fd);
+        close(dir);
+        close(peer);
+        if (!freopen("/dev/null", "w", stdout))
+            _exit(1);
+        _exit(perform_action(in->type, id) ? ACTION_OK : ACTION_FAILED);
+    }
+    int status;
+    pid_t done;
+    do {
+        done = waitpid(pid, &status, 0);
+    } while (done < 0 && errno == EINTR);
+    if (done != pid || !WIFEXITED(status) ||
+        (WEXITSTATUS(status) != ACTION_OK && WEXITSTATUS(status) != ACTION_FAILED))
+        return EXOB_ERROR_TEMPORARY_ERROR;
+    bool ok = WEXITSTATUS(status) == ACTION_OK;
+    if (write(fd, ok ? "+" : "-", 1) != 1 || fsync(fd) < 0 || close(fd) < 0)
+        return EXOB_ERROR_TEMPORARY_ERROR;
+    return ok ? EXOB_ERROR_OK : EXOB_ERROR_TEMPORARY_ERROR;
+}
+
 static const struct {
     uint16_t request, response;
     uint64_t gate;
@@ -255,9 +336,19 @@ static const struct {
      EXOB_CAP_CONTROL_V1 | EXOB_CAP_MESSAGE_BODY},
     {EXOB_MSG_MESSAGE_GET_LOG, EXOB_MSG_MESSAGE_GET_LOG_RESPONSE,
      EXOB_CAP_CONTROL_V1 | EXOB_CAP_MESSAGE_LOG},
+    {EXOB_MSG_MESSAGE_FREEZE, EXOB_MSG_MESSAGE_FREEZE_RESPONSE,
+     EXOB_CAP_CONTROL_V1 | EXOB_CAP_QUEUE_CONTROL | EXOB_CAP_FREEZE},
+    {EXOB_MSG_MESSAGE_THAW, EXOB_MSG_MESSAGE_THAW_RESPONSE,
+     EXOB_CAP_CONTROL_V1 | EXOB_CAP_QUEUE_CONTROL | EXOB_CAP_THAW},
+    {EXOB_MSG_MESSAGE_REMOVE, EXOB_MSG_MESSAGE_REMOVE_RESPONSE,
+     EXOB_CAP_CONTROL_V1 | EXOB_CAP_QUEUE_CONTROL | EXOB_CAP_REMOVE},
+    {EXOB_MSG_MESSAGE_RETRY, EXOB_MSG_MESSAGE_RETRY_RESPONSE,
+     EXOB_CAP_CONTROL_V1 | EXOB_CAP_QUEUE_CONTROL | EXOB_CAP_RETRY},
+    {EXOB_MSG_MESSAGE_FORCE_DELIVERY, EXOB_MSG_MESSAGE_FORCE_DELIVERY_RESPONSE,
+     EXOB_CAP_CONTROL_V1 | EXOB_CAP_QUEUE_CONTROL | EXOB_CAP_FORCE_DELIVERY},
 };
 
-static uint16_t dispatch(const exob_frame *in, reply *out, uint64_t caps) {
+static uint16_t dispatch(int dir, int peer, const exob_frame *in, reply *out, uint64_t caps) {
     size_t i = 0;
     while (i < sizeof(commands) / sizeof(commands[0]) && commands[i].request != in->type)
         ++i;
@@ -281,6 +372,8 @@ static uint16_t dispatch(const exob_frame *in, reply *out, uint64_t caps) {
         if (!mac_ismsgid(CUS id))
             return EXOB_ERROR_INVALID_MESSAGE_ID;
     }
+    if (commands[i].gate & EXOB_CAP_QUEUE_CONTROL)
+        return mutate(dir, peer, in, out, CUS id);
     const exob_field *bound = observer_field(in, EXOB_FIELD_LIMIT);
     uint64_t limit = bound ? read_number(bound) : 0;
     if (in->type == EXOB_MSG_QUEUE_LIST)
@@ -289,7 +382,7 @@ static uint16_t dispatch(const exob_frame *in, reply *out, uint64_t caps) {
     return inspect_message(out, in->type, CUS id, offset ? read_number(offset) : 0, limit);
 }
 
-static void serve(int peer, uint64_t caps) {
+static void serve(int dir, int peer, uint64_t caps) {
     if (!handshake(peer, &caps))
         return;
     uint8_t wire[EXOB_HEADER_SIZE + EXOB_MAX_PAYLOAD];
@@ -303,14 +396,14 @@ static void serve(int peer, uint64_t caps) {
     }
     reply out = {
         .frame = {.version = {EXOB_MAJOR, EXOB_MINOR}, .field_count = 1, .fields = {*request}}};
-    uint16_t rc = dispatch(&in, &out, caps);
+    uint16_t rc = dispatch(dir, peer, &in, &out, caps);
     if (rc)
         send_error(peer, request, rc);
     else
         (void)observer_send(peer, &out.frame);
 }
 
-int observer_control_service(const char *directory, bool inspection) {
+int observer_control_service(const char *directory, bool inspection, bool mutations) {
     int dir = observer_directory(directory);
     if (dir < 0)
         return 1;
@@ -321,6 +414,11 @@ int observer_control_service(const char *directory, bool inspection) {
     if (listener < 0)
         return 1;
     uint64_t caps = EXOB_CAP_CONTROL_V1 | EXOB_CAP_QUEUE_LIST | EXOB_CAP_QUEUE_COUNT;
+    if (mutations) {
+        caps |= EXOB_CAP_QUEUE_CONTROL | EXOB_CAP_FREEZE | EXOB_CAP_THAW | EXOB_CAP_REMOVE;
+        if (deliver_drop_privilege)
+            caps |= EXOB_CAP_RETRY | EXOB_CAP_FORCE_DELIVERY;
+    }
     if (inspection) {
         caps |= EXOB_CAP_MESSAGE_HEADERS | EXOB_CAP_MESSAGE_BODY;
         if (message_logs)
@@ -334,8 +432,7 @@ int observer_control_service(const char *directory, bool inspection) {
         if (!child) {
             close(listener);
             close(lockfd);
-            close(dir);
-            serve(peer, caps);
+            serve(dir, peer, caps);
             _exit(0);
         }
         close(peer);

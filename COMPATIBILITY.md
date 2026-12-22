@@ -71,3 +71,12 @@ Compiler warnings are audited separately for the plugin and Exim core. See
 [compiler audit](docs/compiler-audit.md): the plugin passes `-Werror` with both
 compilers; Exim retains its upstream warnings without blanket `-Werror`.
 Targeted regressions cover the no-TLS return and singleton/repeatable options.
+
+## Control integration
+
+Patches 0010 and 0011 add foreground control and opt-in queue changes on both
+releases. The pinned control schemas require an updated agent. Private spool
+tests use a synthetic peer, a two-recipient appendfile transport and a held
+domain. They cover capability rejection, lock contention, message ranges,
+journal replay across restart, ambiguous results and all five native actions.
+They do not exercise privileged delivery, production transports or a live agent.

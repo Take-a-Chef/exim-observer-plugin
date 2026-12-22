@@ -9,13 +9,17 @@ from pathlib import Path
 
 from services import R, VERSION, number, packet, receive, worker
 
+WRITE = (R.CAP_CONTROL_V1 | R.CAP_QUEUE_CONTROL | R.CAP_FREEZE | R.CAP_THAW |
+         R.CAP_REMOVE | R.CAP_RETRY | R.CAP_FORCE_DELIVERY)
 READ = R.CAP_CONTROL_V1 | R.CAP_QUEUE_COUNT | R.CAP_QUEUE_LIST
 INSPECT = R.CAP_MESSAGE_HEADERS | R.CAP_MESSAGE_BODY | R.CAP_MESSAGE_LOG
 
 
 def rpc(path, command, mid=None, *, limit=None, cursor=None, offset=None,
-        caps=READ | INSPECT, error=None, request=1):
+        caps=READ | INSPECT, error=None, request=1, token=None):
     attrs = {R.FIELD_REQUEST_ID: number(request)}
+    if token is not None:
+        attrs[R.FIELD_OPERATION_ID] = token
     if mid is not None:
         attrs[R.FIELD_EXIM_ID] = mid
     if limit is not None:
@@ -100,5 +104,76 @@ def check_control(exim, out, config, session):
                 assert rpc(path, "MESSAGE_GET_LOG", mid, offset=0, limit=256)[R.FIELD_DATA]
             for queued in ids:
                 exim(["-Mrm", queued.decode()])
+        finally:
+            cfg.write_text(config)
+
+
+def check_mutations(exim, out, config, session):
+    with tempfile.TemporaryDirectory() as tmp:
+        path = Path(tmp) / "control.sock"
+        cfg = out / "exim.conf"
+        base = f"observer_directory = {tmp}\nobserver_control = true\n" + config
+        mid = enqueue(exim, session)
+        retry = enqueue(exim, session)
+        force = enqueue(exim, session)
+
+        def action(command, target, key, *, request=1, error=None, caps=WRITE):
+            token = f"{key:032x}".encode()
+            result = rpc(path, "MESSAGE_" + command, target, request=request,
+                         token=token, error=error, caps=caps)
+            if error is None:
+                assert result[R.FIELD_OPERATION_ID] == token
+
+        try:
+            cfg.write_text(base)
+            with worker(out, "Control", path):
+                action("REMOVE", mid, 1, error=R.ERROR_UNSUPPORTED_CAPABILITY)
+            enabled = "observer_mutations = true\n" + base
+            cfg.write_text(enabled.replace("deliver_drop_privilege = true", "deliver_drop_privilege = false"))
+            with worker(out, "Control", path):
+                action("RETRY", mid, 2, error=R.ERROR_UNSUPPORTED_CAPABILITY)
+                action("FORCE_DELIVERY", mid, 3, error=R.ERROR_UNSUPPORTED_CAPABILITY)
+            cfg.write_text(enabled)
+            with worker(out, "Control", path):
+                action("REMOVE", mid, 4, caps=WRITE ^ R.CAP_REMOVE, error=R.ERROR_UNSUPPORTED_CAPABILITY)
+                action("REMOVE", b"..", 5, error=R.ERROR_INVALID_MESSAGE_ID)
+                assert not list(Path(tmp).glob("op-*"))
+                data = next((out / "spool/input").rglob(mid.decode() + "-D"))
+                with data.open("r+b") as locked:
+                    fcntl.lockf(locked, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    action("REMOVE", mid, 6, error=R.ERROR_TEMPORARY_ERROR)
+                action("REMOVE", mid, 6, error=R.ERROR_TEMPORARY_ERROR)
+                assert data.is_file()
+                action("FREEZE", mid, 7)
+                assert rpc(path, "QUEUE_GET", mid)[R.FIELD_FROZEN] == b"\1"
+                action("FORCE_DELIVERY", mid, 13, error=R.ERROR_TEMPORARY_ERROR)
+                assert rpc(path, "QUEUE_GET", mid)[R.FIELD_FROZEN] == b"\1"
+                action("THAW", mid, 8)
+                assert rpc(path, "QUEUE_GET", mid)[R.FIELD_FROZEN] == b"\0"
+            with worker(out, "Control", path):
+                action("FREEZE", mid, 7, request=99)
+                assert rpc(path, "QUEUE_GET", mid)[R.FIELD_FROZEN] == b"\0"
+                action("REMOVE", mid, 7, error=R.ERROR_INVALID_REQUEST)
+                action("FREEZE", retry, 7, error=R.ERROR_INVALID_REQUEST)
+                pending = Path(tmp) / f"op-{9:032x}"
+                pending.write_bytes(str(R.MSG_MESSAGE_REMOVE).encode() + b" " + mid + b"\n")
+                pending.chmod(0o600)
+                action("REMOVE", mid, 9, error=R.ERROR_TEMPORARY_ERROR)
+                assert data.is_file()
+                action("REMOVE", mid, 10)
+                action("REMOVE", mid, 10, request=2)
+                assert not data.exists()
+                action("RETRY", retry, 11)
+                action("RETRY", retry, 11, request=3)
+            cfg.write_text("hold_domains = observer.test\n" + enabled)
+            with worker(out, "Control", path):
+                action("RETRY", force, 14)
+                assert rpc(path, "QUEUE_COUNT")[R.FIELD_QUEUE_COUNT] == number(1)
+                action("FORCE_DELIVERY", force, 12)
+                action("FORCE_DELIVERY", force, 12, request=3)
+                for target in (retry, force):
+                    for recipient in ("one", "two"):
+                        assert (out / "mail" / recipient).read_bytes().count(b"Message-Id: <E" + target + b"@observer.test>") == 1
+                assert rpc(path, "QUEUE_COUNT")[R.FIELD_QUEUE_COUNT] == number(0)
         finally:
             cfg.write_text(config)

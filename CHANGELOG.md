@@ -6,6 +6,8 @@ Software version and wire-protocol version are independent. All work is experime
 
 ### Added
 
+- Gate freeze, thaw, retry, force and removal on explicit authorization and durable operation IDs.
+
 - Isolated queue queries and gated, bounded header, body and log inspection.
 
 - Optional tracking header before spool commit and negotiated acceptance correlation.
