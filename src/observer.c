@@ -210,7 +210,41 @@ static void smtp_result(audit_record *r, const char *message) {
     put_attr(r, "enhanced", enhanced);
 }
 
-static void audit_delivery(audit_record *r, const address_item *addr) {
+static const char *diagnostic_hint(const char *msg) {
+    if (!msg)
+        return NULL;
+    if (!strncasecmp(msg, "retry time not reached", 22))
+        return "hint_retry_wait";
+    static const struct {
+        const char *text, *hint;
+    } hints[] = {
+        {"retry timeout exceeded", "hint_retry_expired"},
+        {"quota exceeded", "hint_mailbox_full"},
+        {"mailbox full", "hint_mailbox_full"},
+        {"unknown user", "hint_unknown_user"},
+        {"no such user", "hint_unknown_user"},
+        {"unrouteable address", "hint_no_route"},
+        {"timed out", "hint_timeout"},
+        {"SMTP timeout", "hint_timeout"},
+        {"TLS error", "hint_tls_failure"},
+        {"greylist", "hint_greylisting"},
+        {"graylist", "hint_greylisting"},
+        {"rate limit", "hint_ratelimit"},
+        {"too many messages", "hint_ratelimit"},
+        {"reputation", "hint_reputation"},
+        {"blocklist", "hint_reputation"},
+        {"DMARC", "hint_dmarc"},
+        {"DKIM", "hint_dkim"},
+        {"SPF", "hint_spf"},
+        {"spam", "hint_spam"},
+    };
+    for (size_t i = 0; i < sizeof(hints) / sizeof(hints[0]); ++i)
+        if (strcasestr(msg, hints[i].text))
+            return hints[i].hint;
+    return NULL;
+}
+
+static void audit_delivery(audit_record *r, const address_item *addr, bool failed) {
     const address_item *root = addr;
     while (root->parent)
         root = root->parent;
@@ -252,26 +286,29 @@ static void audit_delivery(audit_record *r, const address_item *addr) {
     case ECONNREFUSED:
         reason = "refused";
         break;
+    case ERRNO_TLSFAILURE:
+    case ERRNO_TLSREQUIRED:
+        reason = "tls_failure";
+        break;
+    case ERRNO_AUTHFAIL:
+    case ERRNO_AUTHPROB:
+        reason = "auth_failure";
+        break;
+    case ERRNO_NOROUTER:
+        reason = "no_route";
+        break;
+    case ERRNO_EXIMQUOTA:
+    case EDQUOT:
+        reason = "mailbox_full";
+        break;
+    case ENOSPC:
+        reason = "local";
+        break;
     default:
         break;
     }
-    if (msg && !reason) {
-        if (!strncasecmp(msg, "retry time not reached", 22))
-            reason = "retry_wait";
-        else if (strcasestr(msg, "retry timeout exceeded"))
-            reason = "retry_expired";
-        else if (strcasestr(msg, "quota exceeded") || strcasestr(msg, "mailbox full"))
-            reason = "mailbox_full";
-        else if (strcasestr(msg, "unknown user") || strcasestr(msg, "no such user"))
-            reason = "unknown_user";
-        else if (strcasestr(msg, "unrouteable address"))
-            reason = "no_route";
-        else if (strcasestr(msg, "timed out") || strcasestr(msg, "SMTP timeout"))
-            reason = "timeout";
-        else if (strcasestr(msg, "TLS error"))
-            reason = "tls_failure";
-    }
-    put_attr(r, "reason", reason);
+    if (failed)
+        put_attr(r, "reason", reason ? reason : diagnostic_hint(msg));
     if (observer_audit_smtp &&
         (addr->host_used ||
          (addr->transport && (!strcmp((const char *)addr->transport->drinst.driver_name, "smtp") ||
@@ -360,7 +397,7 @@ static void audit_capture(const char *event, const char *id, const uschar *data,
             smtp_result(&r, (const char *)data);
         } else {
             if (addr)
-                audit_delivery(&r, addr);
+                audit_delivery(&r, addr, strcmp(kind, "delivered") != 0);
             if (!strcmp(kind, "discarded") && observer_audit_envelope)
                 put_attr(&r, "recipient", (const char *)data);
             struct timeval now;
