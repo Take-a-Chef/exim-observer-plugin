@@ -56,3 +56,18 @@ Acceptance includes logged size, recipient count, authentication presence,
 TLS and the available SPF, DKIM and DMARC status variables. The observer
 does not run checks. Unloaded modules and missing results give unknown.
 No credential, user name, recipient address or free-form SMTP text is added.
+
+## Optional private audit
+
+Set observer_audit and observer_wal together only after deploying an agent
+with a private audit file. Enable observer_audit_envelope for full envelope
+addresses, observer_audit_delivery for recipient outcomes, observer_audit_smtp
+for SMTP status and rejection metadata, and observer_audit_queue for lifecycle
+events. The first accepted recipient shares the acceptance event. Each further
+recipient uses msg:recipient with a one-based index. These attributes and the
+private spool contain personal data. No message content is required.
+
+Only submit.sock accepts privileged delivery processes in addition to the
+service UID. The agent and control sockets retain their same-UID checks.
+Monitor worker drops, pending acknowledgements and "Observer audit submission
+failed" in the local log. An unavailable submission socket cannot block SMTP.

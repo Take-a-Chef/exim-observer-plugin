@@ -130,6 +130,260 @@ static void describe(char *buf, size_t cap, const char *event, const uschar *dat
         buf[0] = 0;
 }
 
+static BOOL observer_audit, observer_audit_delivery, observer_audit_envelope, observer_audit_queue,
+    observer_audit_smtp;
+
+typedef struct {
+    char text[4097];
+    size_t used;
+    bool incomplete;
+} audit_record;
+
+static void put_attr(audit_record *r, const char *key, const char *val) {
+    if (!val || !*val)
+        return;
+    size_t len = strnlen(val, 321);
+    if (len > 320 || r->used + strlen(key) + len + 2 > sizeof(r->text) - 20) {
+        r->incomplete = true;
+        return;
+    }
+    for (size_t i = 0; i < len; i++)
+        if ((unsigned char)val[i] < 32 || val[i] == 127) {
+            r->incomplete = true;
+            return;
+        }
+    int written = snprintf(r->text + r->used, sizeof(r->text) - r->used, "%s=%s\n", key, val);
+    if (written > 0)
+        r->used += (size_t)written;
+}
+
+static void put_number(audit_record *r, const char *key, long long n) {
+    char val[32];
+    (void)snprintf(val, sizeof(val), "%lld", n);
+    put_attr(r, key, val);
+}
+
+static void smtp_result(audit_record *r, const char *message) {
+    if (!message)
+        return;
+    const char *reply = message;
+    while (*reply) {
+        if (strchr("245", *reply) && strspn(reply, "0123456789") == 3 &&
+            (!reply[3] || reply[3] == ' ' || reply[3] == '-'))
+            break;
+        reply = strstr(reply, ": ");
+        if (!reply)
+            return;
+        reply += 2;
+    }
+    if (!*reply)
+        return;
+    char code[4] = {0};
+    memcpy(code, reply, 3);
+    put_attr(r, "smtp", code);
+    const char *stage = strstr(message, " after ");
+    if (stage && stage < reply) {
+        stage += 7;
+        if (!strncmp(stage, "pipelined ", 10))
+            stage += 10;
+        static const char *const phases[] = {"RCPT TO", "MAIL FROM", "end of data", "DATA",
+                                             "EHLO",    "HELO",      "STARTTLS"};
+        for (size_t i = 0; i < sizeof(phases) / sizeof(phases[0]); i++)
+            if (!strncasecmp(stage, phases[i], strlen(phases[i]))) {
+                put_attr(r, "stage", phases[i]);
+                break;
+            }
+    }
+    if (!reply[3])
+        return;
+    const char *p = reply + 4;
+    if (*p != code[0] || p[1] != '.')
+        return;
+    size_t subject = strspn(p + 2, "0123456789");
+    if (!subject || subject > 3 || p[2 + subject] != '.')
+        return;
+    size_t detail = strspn(p + 3 + subject, "0123456789");
+    if (!detail || detail > 3)
+        return;
+    char enhanced[10] = {0};
+    memcpy(enhanced, p, 3 + subject + detail);
+    put_attr(r, "enhanced", enhanced);
+}
+
+static void audit_delivery(audit_record *r, const address_item *addr) {
+    const address_item *root = addr;
+    while (root->parent)
+        root = root->parent;
+    if (observer_audit_envelope) {
+        const char *target = (const char *)addr->address;
+        if (target && *target != '|' && *target != '/' && strchr(target, '@'))
+            put_attr(r, "recipient", target);
+        else
+            put_attr(r, "recipient", (const char *)root->address);
+        if (root != addr)
+            put_attr(r, "original_recipient", (const char *)root->address);
+    }
+    if (addr->router)
+        put_attr(r, "router", token(addr->router->drinst.name));
+    if (addr->host_used) {
+        put_attr(r, "host", (const char *)addr->host_used->name);
+        put_attr(r, "ip", (const char *)addr->host_used->address);
+        if (addr->host_used->port > 0)
+            put_number(r, "port", addr->host_used->port);
+    }
+    if (addr->basic_errno)
+        put_number(r, "error", addr->basic_errno);
+    const char *msg = (const char *)addr->message;
+    const char *reason = NULL;
+    switch (addr->basic_errno) {
+    case ERRNO_RRETRY:
+    case ERRNO_LRETRY:
+    case ERRNO_HRETRY:
+        reason = "retry_wait";
+        break;
+    case ERRNO_UNKNOWNHOST:
+    case ERRNO_DNSDEFER:
+        reason = "dns_failure";
+        break;
+    case ETIMEDOUT:
+    case ERRNO_CONNECTTIMEOUT:
+        reason = "timeout";
+        break;
+    case ECONNREFUSED:
+        reason = "refused";
+        break;
+    default:
+        break;
+    }
+    if (msg && !reason) {
+        if (!strncasecmp(msg, "retry time not reached", 22))
+            reason = "retry_wait";
+        else if (strcasestr(msg, "retry timeout exceeded"))
+            reason = "retry_expired";
+        else if (strcasestr(msg, "quota exceeded") || strcasestr(msg, "mailbox full"))
+            reason = "mailbox_full";
+        else if (strcasestr(msg, "unknown user") || strcasestr(msg, "no such user"))
+            reason = "unknown_user";
+        else if (strcasestr(msg, "unrouteable address"))
+            reason = "no_route";
+        else if (strcasestr(msg, "timed out") || strcasestr(msg, "SMTP timeout"))
+            reason = "timeout";
+        else if (strcasestr(msg, "TLS error"))
+            reason = "tls_failure";
+    }
+    put_attr(r, "reason", reason);
+    if (observer_audit_smtp &&
+        (addr->host_used ||
+         (addr->transport && (!strcmp((const char *)addr->transport->drinst.driver_name, "smtp") ||
+                              !strcmp((const char *)addr->transport->drinst.driver_name, "lmtp")))))
+        smtp_result(r, msg);
+}
+
+static void publish(const char *event, const char *id, const char *tracking, const char *details,
+                    audit_record *r) {
+    if (r->incomplete)
+        put_attr(r, "incomplete", "1");
+    if (!observer_submit((const char *)observer_directory_path, exim_uid, event, id, tracking,
+                         details, r->text) &&
+        r->used) {
+        /* Do not log addresses or SMTP text on the failure path. */
+        static time_t last;
+        time_t now = time(NULL);
+        if (now != last) {
+            last = now;
+            log_write(LOG_MAIN, "Observer audit submission failed");
+        }
+    }
+}
+
+static void audit_capture(const char *event, const char *id, const uschar *data,
+                          const char *details) {
+    audit_record r = {0};
+    bool accepted = !strcmp(event, "msg:accepted");
+    bool acl = !strcmp(event, "smtp:reject") || !strcmp(event, "smtp:defer");
+    const address_item *addr = observer_delivery_address;
+    const char *kind = NULL;
+    if (observer_audit && observer_wal) {
+        if (accepted)
+            kind = "accepted";
+        else if (acl && observer_audit_smtp)
+            kind = !strcmp(event, "smtp:reject") ? "smtp_rejected" : "smtp_deferred";
+        else if (addr && observer_audit_delivery) {
+            if (!strcmp(event, "msg:delivery"))
+                kind = "delivered";
+            else if (!strcmp(event, "msg:address:defer"))
+                kind = "deferred";
+            else if (!strcmp(event, "msg:fail:delivery") || !strcmp(event, "msg:fail:internal"))
+                kind = "failed";
+        } else if (observer_audit_queue) {
+            if (!strcmp(event, "msg:complete"))
+                kind = "completed";
+            else if (!strcmp(event, "msg:discarded"))
+                kind = "discarded";
+            else if (!strcmp(event, "msg:frozen"))
+                kind = "frozen";
+            else if (!strcmp(event, "msg:thawed"))
+                kind = "thawed";
+            else if (!strcmp(event, "msg:removed"))
+                kind = "removed";
+        }
+    }
+    const uschar *from = (accepted || acl) && sender_address_unrewritten
+                             ? sender_address_unrewritten
+                             : sender_address;
+    const char *sender = from && !*from ? "<>" : (const char *)from;
+    if (kind) {
+        put_attr(&r, "kind", kind);
+        if (observer_audit_envelope && (accepted || addr || acl || !strcmp(kind, "discarded")))
+            put_attr(&r, "sender", sender);
+        if (accepted || acl) {
+            if (received_protocol)
+                put_attr(&r, "protocol", token(received_protocol));
+            put_attr(&r, "ip", (const char *)sender_host_address);
+            if (sender_host_port > 0)
+                put_number(&r, "port", sender_host_port);
+        }
+        if (accepted) {
+            if (from && !*from && message_reference)
+                put_attr(&r, "original_id", (const char *)message_reference);
+            if (observer_audit_envelope && recipients_count > 0)
+                put_attr(&r, "recipient", (const char *)recipients_list[0].address);
+        } else if (acl) {
+            const char *stage = observer_acl_where == ACL_WHERE_RCPT      ? "RCPT"
+                                : observer_acl_where == ACL_WHERE_MAIL    ? "MAIL"
+                                : observer_acl_where == ACL_WHERE_DATA    ? "after DATA"
+                                : observer_acl_where == ACL_WHERE_PREDATA ? "DATA"
+                                                                          : "ACL";
+            put_attr(&r, "stage", stage);
+            if (observer_audit_envelope && observer_acl_where == ACL_WHERE_RCPT)
+                put_attr(&r, "recipient", (const char *)observer_acl_recipient);
+            smtp_result(&r, (const char *)data);
+        } else {
+            if (addr)
+                audit_delivery(&r, addr);
+            if (!strcmp(kind, "discarded") && observer_audit_envelope)
+                put_attr(&r, "recipient", (const char *)data);
+            struct timeval now;
+            if (received_time.tv_sec > 0 && gettimeofday(&now, NULL) == 0) {
+                long long us = (long long)(now.tv_sec - received_time.tv_sec) * 1000000 +
+                               now.tv_usec - received_time.tv_usec;
+                if (us >= 0)
+                    put_number(&r, "queue_us", us);
+            }
+        }
+    }
+    publish(event, id, accepted ? tracking_id : NULL, details, &r);
+    if (accepted && kind && observer_audit_envelope)
+        for (int i = 1; i < recipients_count; i++) {
+            audit_record recipient = {0};
+            put_attr(&recipient, "kind", "recipient");
+            put_attr(&recipient, "sender", sender);
+            put_attr(&recipient, "recipient", (const char *)recipients_list[i].address);
+            put_number(&recipient, "index", i + 1);
+            publish("msg:recipient", id, NULL, NULL, &recipient);
+        }
+}
+
 static void observer_native_event(const uschar *event, const uschar *data) {
     if (!observer_enabled)
         return;
@@ -139,9 +393,7 @@ static void observer_native_event(const uschar *event, const uschar *data) {
                                : (strncmp((const char *)event, "msg:", 4) == 0 ? message_id : NULL);
         char details[321] = {0};
         describe(details, sizeof(details), (const char *)event, data);
-        observer_submit(
-            (const char *)observer_directory_path, exim_uid, (const char *)event, (const char *)id,
-            strcmp((const char *)event, "msg:accepted") == 0 ? tracking_id : NULL, details, NULL);
+        audit_capture((const char *)event, (const char *)id, data, details);
     } else
         observer_socket_step(&events, (const char *)observer_events_socket);
     OBSERVER_DEBUG debug_printf("Observer: native event %s\n", event);
@@ -167,6 +419,11 @@ static int observer_service(const uschar *mode) {
 }
 
 static optionlist observer_options[] = {
+    {"observer_audit", opt_bool, {&observer_audit}},
+    {"observer_audit_delivery", opt_bool, {&observer_audit_delivery}},
+    {"observer_audit_envelope", opt_bool, {&observer_audit_envelope}},
+    {"observer_audit_queue", opt_bool, {&observer_audit_queue}},
+    {"observer_audit_smtp", opt_bool, {&observer_audit_smtp}},
     {"observer_control", opt_bool, {&observer_control}},
     {"observer_directory", opt_stringptr, {&observer_directory_path}},
     {"observer_enabled", opt_bool, {&observer_enabled}},

@@ -1,0 +1,110 @@
+--- a/src/readconf.c
++++ b/src/readconf.c
+@@ -238,4 +238,9 @@
+   { "never_users",              opt_uidlist,     {&never_users} },
+   { "notifier_socket",          opt_stringptr,   {&notifier_socket} },
++  { "observer_audit", opt_misc_module, {US"observer"} },
++  { "observer_audit_delivery", opt_misc_module, {US"observer"} },
++  { "observer_audit_envelope", opt_misc_module, {US"observer"} },
++  { "observer_audit_queue", opt_misc_module, {US"observer"} },
++  { "observer_audit_smtp", opt_misc_module, {US"observer"} },
+   { "observer_control",        opt_misc_module, {US"observer"} },
+   { "observer_directory",      opt_misc_module, {US"observer"} },
+--- a/src/globals.c
++++ b/src/globals.c
+@@ -1151,4 +1151,6 @@
+ uschar *queue_domains          = NULL;
+ int     queue_interval         = -1;
++int observer_acl_where = -1;
++const uschar *observer_acl_recipient = NULL;
+ const address_item *observer_delivery_address = NULL;
+ const uschar *queue_name       = US"";
+--- a/src/globals.h
++++ b/src/globals.h
+@@ -690,4 +690,6 @@
+ extern int     max_received_linelength;/* What it says */
+ extern int     max_username_length;    /* For systems with broken getpwnam() */
++extern int observer_acl_where;
++extern const uschar *observer_acl_recipient;
+ extern const address_item *observer_delivery_address;
+ extern int     message_age;            /* In seconds */
+--- a/src/smtp_in.c
++++ b/src/smtp_in.c
+@@ -3225,3 +3225,5 @@
+-smtp_message_code(&smtp_code, &codelen, &user_msg, &log_msg,
+-  where != ACL_WHERE_VRFY);
+-misc_mod_event(rc == FAIL ? US"smtp:reject" : US"smtp:defer", smtp_code);
++smtp_message_code(&smtp_code, &codelen, &user_msg, &log_msg,
++  where != ACL_WHERE_VRFY);
++observer_acl_where = where;
++misc_mod_event(rc == FAIL ? US"smtp:reject" : US"smtp:defer", smtp_code);
++observer_acl_where = -1;
+@@ -5501,1 +5503,3 @@
+-	done = smtp_handle_acl_fail(ACL_WHERE_RCPT, rc, user_msg, log_msg);
++	observer_acl_recipient = recipient;
++	done = smtp_handle_acl_fail(ACL_WHERE_RCPT, rc, user_msg, log_msg);
++	observer_acl_recipient = NULL;
+--- a/src/queue.c
++++ b/src/queue.c
+@@ -1387,4 +1387,5 @@
+       {
+       printf("is now frozen\n");
++      misc_mod_event(US"msg:frozen", NULL);
+       log_write(LOG_MAIN, "frozen by %s", username);
+       }
+@@ -1411,4 +1412,5 @@
+       {
+       printf("is no longer frozen\n");
++      misc_mod_event(US"msg:thawed", NULL);
+       log_write(LOG_MAIN, "unfrozen by %s", username);
+       }
+@@ -1519,2 +1521,3 @@
+-      (void) event_raise(event_action, US"msg:complete", NULL, NULL);
+-#endif
++      misc_mod_event(US"msg:removed", NULL);
++      (void) event_raise(event_action, US"msg:complete", NULL, NULL);
++#endif
+--- a/src/receive.c
++++ b/src/receive.c
+@@ -4786,4 +4786,6 @@
+-#endif
+-    string_sprintf("(%s discarded recipients)", blackholed_by);
+-  log_write(LOG_MAIN, "=> blackhole %s%s", detail, blackhole_log_msg);
+-  log_write(LOG_MAIN, "Completed");
++#endif
++    string_sprintf("(%s discarded recipients)", blackholed_by);
++  if (!host_checking) misc_mod_event(US"msg:discarded", NULL);
++  log_write(LOG_MAIN, "=> blackhole %s%s", detail, blackhole_log_msg);
++  if (!host_checking) misc_mod_event(US"msg:complete", NULL);
++  log_write(LOG_MAIN, "Completed");
+--- a/src/deliver.c
++++ b/src/deliver.c
+@@ -7069,1 +7069,1 @@
+-  /* We get here if any of the rules for unfreezing have triggered. */
++  misc_mod_event(US"msg:thawed", NULL);
+@@ -7271,4 +7271,7 @@
+-      log_write(LOG_MAIN, "original recipients ignored (system filter)");
+-    else
+-      log_write(LOG_MAIN, "=> discarded (system filter)");
+-    }
++      log_write(LOG_MAIN, "original recipients ignored (system filter)");
++    else
++      {
++      misc_mod_event(US"msg:discarded", NULL);
++      log_write(LOG_MAIN, "=> discarded (system filter)");
++      }
++    }
+@@ -8161,4 +8164,5 @@
+     if (rc == DISCARD)
+       {
++      misc_mod_event(US"msg:discarded", addr_r->address);
+       address_done(addr_r, tod_stamp(tod_log));
+       continue;  /* route next address */
+@@ -8996,3 +9000,4 @@
+-    deliver_msglog("*** Frozen%s\n", frozen_info);
+-    log_write(LOG_MAIN, "Frozen%s", frozen_info);
+-    }
++    deliver_msglog("*** Frozen%s\n", frozen_info);
++    misc_mod_event(US"msg:frozen", NULL);
++    log_write(LOG_MAIN, "Frozen%s", frozen_info);
++    }

@@ -93,7 +93,7 @@ sequence order. Never delete or reset the identity, counter or pending files.
 A damaged record or identity mismatch stops delivery. Inspect any interrupted
 wal.new or sequence.new write with the service stopped before recovery.
 
-The worker retains up to 4096 records of at most 1024 bytes each. At capacity
+The worker retains up to 16384 records of at most 6144 bytes each. At capacity
 it drops new observations. events.status reports pending, worker drops and
 sample time in seconds. Drops reset at worker restart. Socket loss before the
 worker receives a record is outside this count. Monitor both queue capacity
