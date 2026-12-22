@@ -8,6 +8,11 @@ zero. Frames are bounded by the protocol maximum before decoding. Unknown option
 fields follow the shared codec's compatibility rules. Unexpected ACK capabilities,
 version, type or malformed payload close the connection without affecting mail.
 
+After the initial ACK, `handshake_step()` polls only for disconnection.
+A duplicate HELLO_ACK remains queued and the session stays ready. Draft 0.1
+classifies a second handshake as INVALID_REQUEST. Handling unexpected inbound
+frames after negotiation remains open.
+
 ## Contracts needed before application events and control
 
 The current protocol implements HELLO, HELLO_ACK, ERROR, MESSAGE_ACCEPTED,

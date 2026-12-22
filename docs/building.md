@@ -30,12 +30,24 @@ Use a sibling protocol checkout at protocol.lock.json's revision. `make
 check-protocol` rejects a different revision or modified tracked files. Changing
 the lock requires a reviewed protocol change and vector compatibility checks.
 
+Exim 4.100.2 is the minimum and default release. Exim 4.100.3 is also pinned.
+To qualify a newer version,
+verify its archive checksum, record the file and symlink manifests, inspect its
+internal APIs and test its patches with both compilers. An unlisted version is
+rejected before download or build.
+
 The exact supplied references default to `../exim-observer-protocol/.tools`.
 Override with `EXIM_SOURCE_ROOT=/absolute/path`. When starting without references,
 `make fetch-sources EXIM_SOURCE_ROOT=.tools` explicitly downloads official archives,
 checks their pinned SHA-256 and checks every extracted file against the recorded
 manifest. Existing trees are verified without alteration. This is the only
 network setup step; build/test/check work offline after dependencies are present.
+
+For a single unpacked tree at `exim/exim-4.100.3`, run
+`make integration EXIM_SOURCE_ROOT=exim EXIM_VERSION=4.100.3 CC=gcc`.
+The full matrix needs both trees under the same root. Use
+`make fetch-sources EXIM_SOURCE_ROOT=.tools` followed by
+`make check-all EXIM_SOURCE_ROOT=.tools` for a separate verified cache.
 
 Each build copies a pristine tree, applies version patches with --fuzz=0, writes
 Local/Makefile in the copy, builds full Exim, then builds observer_miscmod.so against
@@ -60,8 +72,8 @@ reference sources remain unchanged.
 
 ## Commands and scope
 
-- `make` / `make build`: full Exim + matching module, default 4.99.5 and GCC.
-- `make exim-4.99.5`, `make exim-4.100.1`: explicit releases.
+- `make` / `make build`: full Exim + matching module, default 4.100.2 and GCC.
+- `make exim-4.100.2` and `make exim-4.100.3` build a specific release.
 - `make test`: standalone socket tests, protocol vectors and build-order
   regressions, no network. The small unit binary is always rebuilt to honor the
   selected compiler, flags and headers.
@@ -70,8 +82,9 @@ reference sources remain unchanged.
   and prevents testing an older binary if the new build fails.
 - `make check`: formatting, standalone static analysis, tests, patch verification.
 - `make test-compilers`: GCC/Clang unit tests with `-Werror`, then full builds and
-  integration against both Exim versions; modules use `-Werror`, Exim core does not.
-  The 4.100.1 build also compiles/runs the actual no-TLS logging helper in isolation.
+  integration against Exim 4.100.2 and 4.100.3. All builds compile the module with
+  `-Werror` and test the no-TLS logging helper in isolation. The 4.100.3 builds
+  also type-check the store range diagnostic.
   Integration verifies rejection of duplicate singleton configuration options and
   acceptance of repeatable options.
 - `make check-all`: check plus test-compilers.
@@ -83,8 +96,8 @@ are enabled for plugin code, with -Werror in the controlled module builds. Exim
 core retains upstream warning settings without blanket -Werror; the plugin's
 broader warning set is not imposed on upstream code.
 Exim headers are system includes so their intentional casts do not weaken warnings on
-plugin code. One compat header handles the old debug mask and new const-safe
-is_debug call; no unused log/queue compatibility wrappers are introduced.
+plugin code. The compatibility header enforces the minimum version and uses
+the const-safe is_debug call.
 
 clang-tidy disables easily-swappable-parameters (fixed external C signatures),
 unsafe-functions and the generic deprecated-buffer diagnostic (explicit byte

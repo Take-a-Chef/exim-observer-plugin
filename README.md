@@ -2,11 +2,13 @@
 
 Experimental native C integration for Exim Observer. The first milestone provides
 source analysis, a loadable misc module, a generic native event hook, a fail-open
-Unix socket handshake, and a dual-version build/integration harness.
+Unix socket handshake, and a build and integration test harness.
 
-The inspected targets are **Exim 4.99.5 and 4.100.1**. This is not yet a production
-observer: tracking headers, application event serialization, the control listener,
-queue operations and message inspection are not implemented. The module advertises
+The minimum and default Exim version is **4.100.2**. The build also supports
+**4.100.3**. Each release needs its own verified sources and rebuilt module.
+
+Tracking headers, application event serialization, the control listener, queue
+operations and message inspection are not implemented. The module advertises
 **zero application capabilities**. See [compatibility](COMPATIBILITY.md).
 
 Exim → native C plugin → Exim Observer Protocol → separate observer agent.
@@ -23,9 +25,9 @@ The provided read-only references are expected under the protocol checkout's
 ```sh
 make test                 # local unit tests and shared protocol vectors
 make check                # formatting, analysis, tests and patch application
-make build integration EXIM_VERSION=4.99.5 CC=gcc
-make build integration EXIM_VERSION=4.100.1 CC=clang
-make check-all            # full checks, both releases and both compilers
+make build integration CC=gcc
+make build integration EXIM_VERSION=4.100.3 CC=clang
+make check-all            # both releases with both compilers
 make test-compilers       # unit/module warnings as errors and SMTP integration
 make test-sanitize        # standalone ASan + UBSan
 ```

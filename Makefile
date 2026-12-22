@@ -4,19 +4,20 @@ EXIM_SOURCE_ROOT ?= $(PROTOCOL_ROOT)/.tools
 # Reuse explicitly installed local C development tools, never install during builds.
 export PATH := $(abspath $(PROTOCOL_ROOT))/.tools/venv/bin:$(abspath $(PROTOCOL_ROOT))/.tools/bin:$(PATH)
 CC ?= gcc
-EXIM_VERSION ?= 4.99.5
+EXIM_VERSION ?= 4.100.2
+EXIM_VERSIONS := 4.100.2 4.100.3
+EXIM_TARGETS := $(addprefix exim-,$(EXIM_VERSIONS))
 WARNINGS := -Wall -Wextra -Wpedantic -Wformat=2 -Wshadow -Wconversion -Wsign-conversion -Wundef -Wcast-qual -Wwrite-strings -Wstrict-prototypes -Wmissing-prototypes -Werror=implicit-function-declaration
-.PHONY: all build exim-4.99.5 exim-4.100.1 patch-apply
+.PHONY: all build $(EXIM_TARGETS) patch-apply
 all: build
 build: check-protocol
 	python3 scripts/build-exim.py --version $(EXIM_VERSION) --cc $(if $(filter default,$(origin CC)),gcc,$(CC)) --source-root $(EXIM_SOURCE_ROOT) --protocol-root $(PROTOCOL_ROOT)
-exim-4.99.5:
-	$(MAKE) build EXIM_VERSION=4.99.5
-exim-4.100.1:
-	$(MAKE) build EXIM_VERSION=4.100.1
+$(EXIM_TARGETS): exim-%:
+	$(MAKE) build EXIM_VERSION=$*
 patch-apply:
-	python3 scripts/build-exim.py --version 4.99.5 --patch-only --source-root $(EXIM_SOURCE_ROOT)
-	python3 scripts/build-exim.py --version 4.100.1 --patch-only --source-root $(EXIM_SOURCE_ROOT)
+	@set -e; for version in $(EXIM_VERSIONS); do \
+	  python3 scripts/build-exim.py --version $$version --patch-only --source-root $(EXIM_SOURCE_ROOT); \
+	done
 CPPFLAGS := -Isrc -I$(PROTOCOL_ROOT)/include -I$(PROTOCOL_ROOT)/c/include
 CFLAGS ?= -O2 -g
 override CFLAGS += -std=c11 $(WARNINGS)
@@ -48,7 +49,7 @@ check-all: check
 test-compilers: check-protocol
 	@set -e; for cc in gcc clang; do \
 	  $(MAKE) unit CC=$$cc CFLAGS='-O2 -g -Werror'; \
-	  for version in 4.99.5 4.100.1; do \
+	  for version in $(EXIM_VERSIONS); do \
 	    $(MAKE) integration CC=$$cc EXIM_VERSION=$$version; \
 	  done; \
 	done
@@ -62,8 +63,9 @@ check-protocol:
 	python3 scripts/check-protocol.py $(PROTOCOL_ROOT)
 # Explicit setup; ordinary build/test/check never download sources or tools.
 fetch-sources:
-	python3 scripts/fetch-exim.py --source-root $(EXIM_SOURCE_ROOT) --version 4.99.5
-	python3 scripts/fetch-exim.py --source-root $(EXIM_SOURCE_ROOT) --version 4.100.1
+	@set -e; for version in $(EXIM_VERSIONS); do \
+	  python3 scripts/fetch-exim.py --source-root $(EXIM_SOURCE_ROOT) --version $$version; \
+	done
 
 .PHONY: test-build
 test-build:

@@ -13,6 +13,7 @@ from pathlib import Path
 from sources import verify_sources
 
 ROOT = Path(__file__).resolve().parent.parent
+EXIM_VERSIONS = {"4.100.2": "410002", "4.100.3": "410003"}
 
 
 def run(argv, cwd, log):
@@ -33,7 +34,7 @@ def run(argv, cwd, log):
 
 def parse_args():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--version", choices=["4.99.5", "4.100.1"], required=True)
+    ap.add_argument("--version", choices=EXIM_VERSIONS, required=True)
     ap.add_argument("--cc", choices=["gcc", "clang"], default="gcc")
     ap.add_argument(
         "--source-root",
@@ -116,7 +117,6 @@ def compile_exim(work, log):
 
 
 def compile_module(work, output, cc, version, protocol, binary):
-    version_number = "49905" if version == "4.99.5" else "410001"
     # Exim headers contain their own intentional casts/extensions. System-header
     # treatment confines plugin warnings to our code rather than suppressing them.
     flags = [
@@ -141,7 +141,7 @@ def compile_module(work, output, cc, version, protocol, binary):
         "-Werror",
         "-D_FILE_OFFSET_BITS=64",
         "-DDYNLOOKUP",
-        "-DOBSERVER_EXIM_VERSION=" + version_number,
+        "-DOBSERVER_EXIM_VERSION=" + EXIM_VERSIONS[version],
     ]
     with (output / "module.log").open("w") as module_log:
         run(
@@ -194,8 +194,7 @@ def main():
                 if a.patch_only:
                     print(a.version, "patches apply without fuzz")
                     return
-                if a.version == "4.100.1":
-                    run_core_regressions(work, a.cc, log)
+                run_core_regressions(work, a.cc, log)
                 write_local_makefile(work, output, a.cc)
                 binary = compile_exim(work, log)
                 compile_module(work, output, a.cc, a.version, protocol, binary)

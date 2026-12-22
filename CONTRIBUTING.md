@@ -13,7 +13,7 @@ check-all` and `make test-sanitize`. Shared protocol vectors are mandatory. Neve
 use a host spool or system Exim for tests. C code is C11 with explicit ownership,
 bounded buffers and strong warnings; no Go runtime or agent/server functionality.
 
-Document every new internal dependency for both exact releases. A passing module
+Document every new internal dependency for each exact release. A passing module
 compile is insufficient: build full Exim, load the module, exercise real SMTP and
 verify that agent failure cannot change mail processing. New control operations
 need privilege, race/locking, malformed-input and isolated spool tests.

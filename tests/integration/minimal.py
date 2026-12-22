@@ -9,7 +9,7 @@ import subprocess
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-SESSION = "EHLO client.test\r\nMAIL FROM:<sender@example.test>\r\nRCPT TO:<one@observer.test>\r\nRCPT TO:<two@observer.test>\r\nDATA\r\nFrom: sender@example.test\r\nTo: one@observer.test, two@observer.test\r\nSubject: observer smoke\r\n\r\nhello\r\n.\r\nQUIT\r\n"
+SESSION = "EHLO client.test\r\nMAIL FROM:<sender@example.test>\r\nRCPT TO:<one@observer.test>\r\nRCPT TO:<two@observer.test>\r\nDATA\r\nFrom: sender@example.test\r\nTo: one@observer.test, two@observer.test\r\nSubject: =?UTF-8?Q?observer=20smoke?=\r\n\r\nhello\r\n.\r\nQUIT\r\n"
 
 
 def integration_config(out):
@@ -42,6 +42,7 @@ begin transports
 deliver_one:
   driver = appendfile
   file = {out}/mail/one
+  headers_add = X-Expanded-Subject: $h_subject:
   create_file = anywhere
   delivery_date_add
   envelope_to_add
@@ -100,10 +101,13 @@ def check_smtp_delivery(exim, out):
     assert "one@observer.test" in content and "two@observer.test" in content
     # Exim executes its own normal delivery path; the plugin never starts another Exim.
     delivery = exim(["-d+load", "-M", message])
+    assert delivery.stderr.count("Observer: native event proc:deliver") == 1
     assert delivery.stderr.count("Observer: native event msg:delivery") == 2
     assert "Observer: native event msg:complete" in delivery.stderr
     assert not headers[0].exists(), "message must complete normally with agent absent"
     assert (out / "mail/one").exists() and (out / "mail/two").exists()
+    # Exercise Exim's RFC 2047 header expansion during an observed delivery.
+    assert "X-Expanded-Subject: observer smoke" in (out / "mail/one").read_text().splitlines()
 
 
 def check_event_action(exim, out, config):
@@ -114,6 +118,7 @@ def check_event_action(exim, out, config):
     accepted = re.search(r"250 OK id=([A-Za-z0-9-]+)", result.stdout)
     assert accepted, result.stdout
     delivery = exim(["-d+load", "-M", accepted[1]])
+    assert delivery.stderr.count("Observer: native event proc:deliver") == 1
     assert delivery.stderr.count("Observer: native event msg:delivery") == 2
     assert "Observer: native event msg:complete" in delivery.stderr
     assert 'event_action returned "observer-native-action"' in delivery.stderr, (
@@ -121,19 +126,19 @@ def check_event_action(exim, out, config):
     )
 
 
-def check_config_syntax(exim, out, config, version):
+def check_config_syntax(exim, out, config):
     # Load/config syntax and disabled mode use the same native module table.
     (out / "exim.conf").write_text(
         config.replace("observer_enabled = true", "observer_enabled = false")
     )
     exim(["-bV"])
     (out / "exim.conf").write_text(config)
-    # Singleton options must reject duplicates, including with the 4.100 parser.
+    # Singleton options must reject duplicates, even when module options are present.
     try:
         (out / "exim.conf").write_text("primary_hostname = duplicate.test\n" + config)
         duplicate = exim(["-bV"], expect_success=False)
         assert "option set for the second time" in duplicate.stderr, duplicate.stderr
-        # Repeatable router conditions must remain accepted in both releases.
+        # Repeatable router conditions must remain accepted.
         (out / "exim.conf").write_text(
             config.replace(
                 "  local_parts = one",
@@ -141,15 +146,13 @@ def check_config_syntax(exim, out, config, version):
             )
         )
         exim(["-bV"])
-        # 4.100 adds repeatable headers_add strings as well as conditions.
-        if version == "4.100.1":
-            (out / "exim.conf").write_text(
-                config.replace(
-                    "  local_parts = one",
-                    "  local_parts = one\n  headers_add = X-A: one\n  headers_add = X-B: two",
-                )
+        (out / "exim.conf").write_text(
+            config.replace(
+                "  local_parts = one",
+                "  local_parts = one\n  headers_add = X-A: one\n  headers_add = X-B: two",
             )
-            exim(["-bV"])
+        )
+        exim(["-bV"])
     finally:
         (out / "exim.conf").write_text(config)
 
@@ -160,7 +163,7 @@ def main():
             "Integration tests require assertions; unset PYTHONOPTIMIZE/remove -O"
         )
     ap = argparse.ArgumentParser()
-    ap.add_argument("--version", choices=["4.99.5", "4.100.1"], required=True)
+    ap.add_argument("--version", choices=["4.100.2", "4.100.3"], required=True)
     ap.add_argument("--cc", choices=["gcc", "clang"], required=True)
     a = ap.parse_args()
     if os.getuid() == 0:
@@ -176,7 +179,7 @@ def main():
     assert a.version in version.stdout
     check_smtp_delivery(exim, out)
     check_event_action(exim, out, config)
-    check_config_syntax(exim, out, config, a.version)
+    check_config_syntax(exim, out, config)
     print(
         a.version,
         a.cc,

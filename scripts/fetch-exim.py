@@ -13,8 +13,8 @@ from pathlib import Path
 from sources import verify_sources
 
 ARCHIVES = {
-    "4.99.5": "c2d2f80adc7c71d424fd82a46655eaa2d7d9b4ca2e77883eba9076947b7ee627",
-    "4.100.1": "e9fb41f6724a5b136d64c9d19dbc5f26494af879a3e7e3190f91639eaa79fa0d",
+    "4.100.2": "04c9958bf15e7e3d518fb55f8b343cba4789447212bc699a9be2b1d11c1016f6",
+    "4.100.3": "7eb66eb6b66bbf521e4bc3e30df6e4d8d7773447853916c0e0b4f290ad2a8086",
 }
 
 

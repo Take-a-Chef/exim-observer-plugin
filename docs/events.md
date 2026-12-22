@@ -5,9 +5,10 @@ callback is synchronous, cannot return a mail-processing decision and preserves
 errno. Exim's original event_action expansion and return value remain unchanged.
 Callbacks must not retain strings, change global mail state or recurse.
 
-Real two-recipient appendfile delivery tests verify two msg:delivery callbacks and
-one msg:complete callback, with and without event_action, for both releases and
-both compilers. Debug output contains event names only, under `-d+load`. These are
+Real two-recipient appendfile delivery tests verify one proc:deliver callback,
+two msg:delivery callbacks and one msg:complete callback, with and without
+event_action, on Exim 4.100.2 and 4.100.3 with both compilers.
+Debug output contains event names only, under `-d+load`. These are
 native callback observations, not encoded Observer events.
 
 | Native event                          | Intended future Observer mapping     | Current wire support |
@@ -17,7 +18,7 @@ native callback observations, not encoded Observer events.
 | msg:host:defer / msg:rcpt:host:defer  | Host attempt diagnostics             | Contract pending     |
 | msg:fail:delivery / msg:fail:internal | DELIVERY_FAIL, distinguish origin    | Not implemented      |
 | msg:complete                          | MESSAGE_COMPLETE                     | Not implemented      |
-| proc:deliver (4.100.1 only)           | Process start, not proof of delivery | Contract pending     |
+| proc:deliver                          | Process start, not proof of delivery | Contract pending     |
 | auth/dns/tcp/smtp/tls events          | Preserve native category and scope   | Contract pending     |
 
 `event_raise` does not cover calls suppressed by upstream action guards. SMTP defer

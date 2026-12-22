@@ -1,15 +1,17 @@
 # Compatibility
 
-Experimental. Tested milestone: dynamic module, native callback and handshake.
-This table does not claim that the complete Observer feature set is supported.
+The minimum version is **Exim 4.100.2**. Only releases with a verified archive,
+complete source manifest and tested patch set are eligible for builds. The
+experimental milestone covers the dynamic module, native callback and handshake.
 
-| Exim    | GCC 16.2.1                       | Clang 23.1.2                     | Linux amd64 integration                                                                 |
+| Exim    | GCC 16.2.1                       | Clang 23.1.8                     | Linux amd64 integration                                                                 |
 | ------- | -------------------------------- | -------------------------------- | --------------------------------------------------------------------------------------- |
-| 4.99.5  | Full patched Exim + module built | Full patched Exim + module built | Module load, two-recipient SMTP acceptance/delivery, native delivery/complete callbacks |
-| 4.100.1 | Full patched Exim + module built | Full patched Exim + module built | Same checks                                                                             |
+| 4.100.2 | Full patched Exim + module built | Full patched Exim + module built | Module load, two-recipient SMTP acceptance/delivery, native delivery/complete callbacks |
+| 4.100.3 | Full patched Exim + module built | Full patched Exim + module built | Same checks                                                                             |
 
-Verified locally on 2026-09-30. Both integrations run with the agent absent and
-with/without an administrator event_action. Existing expansion executes alongside
+Verified locally on 2026-12-22. Both releases also exercise proc:deliver and
+RFC 2047 Subject expansion. The integration suite runs with the agent absent,
+with and without an administrator event_action. Existing expansion executes alongside
 the module callback. Standalone handshake tests cover absent/malformed peers,
 capability rejection, oversized ACKs, reconnection after full/partial peer closure,
 closed-standard-stream descriptor isolation, preserved
@@ -25,20 +27,22 @@ The loader uses observer_module_info and checks MISC_MODULE_MAGIC. Original misc
 ABI is MMM1 in both releases. The generic event extension uses private **OBS1**
 (0x4f425331); rebuild **all** misc modules. It is not an upstream-assigned ABI.
 
-Both version directories contain:
+Both releases share three patches. The 4.100.3 directory links to the common
+files in `patches/exim-4.100.2/`.
 
-1. `0001-observer-module-options.patch`: readconf.c sorted aliases; opt_module for
-   4.99.5, opt_misc_module for 4.100.1.
-2. `0002-miscmod-event-hook.patch`: structs.h descriptor/magic, functions.h
-   dispatcher declaration, drtables.c dispatcher, deliver.c central hook.
+1. `0001-observer-module-options.patch` adds sorted `opt_misc_module` aliases in
+   `readconf.c`.
+2. `0002-miscmod-event-hook.patch` extends the descriptor and updates its magic
+   in `structs.h`, declares the dispatcher in `functions.h`, implements it in
+   `drtables.c` and calls it from `deliver.c`.
+3. `0003-core-diagnostic-correctness.patch` fixes the no-TLS return and
+   duplicate-option mask precedence. See [ADR 0004](docs/adr/0004-compiler-diagnostics.md).
 
-Only 4.100.1 additionally carries `0003-core-diagnostic-correctness.patch`, with
-minimal fixes for the no-TLS return and duplicate-option mask precedence.
-Style-only and warning-cleanup patches have been removed; upstream syntax is
-preserved. See docs/adr/0004-compiler-diagnostics.md.
+Only 4.100.3 needs `0004-store-range-diagnostic.patch`. It corrects the integer
+format for the source line in `store_verify_range()` without changing the range
+check or its failure path.
 
-The event patch has identical added code; source context offsets differ. All
-patches apply with zero fuzz to temporary copies. Original file hashes are checked
+All patches apply with zero fuzz to temporary copies. Original file hashes are checked
 before and after each build. No static-module integration is implemented.
 
 ## Protocol and feature limits
@@ -61,7 +65,6 @@ Other constraints identified in the sources:
 - Central event_raise alone misses guarded defer/DNS/TLS/internal-failure calls.
 - Tracking insertion must precede header commit; acceptance must follow data close.
 - Cutthrough and blackhole reception need separate acceptance semantics.
-- Exim 4.100.1 adds proc:deliver and changes debug/log APIs.
 
 CI configuration is included, but no hosted CI run has been performed. The locked
 protocol revision must be available in Take-a-Chef/exim-observer-protocol before its

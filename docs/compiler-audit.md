@@ -1,15 +1,16 @@
 # Compiler audit
 
-Local Linux amd64 run on 2026-09-30, GCC 16.2.1 and Clang 23.1.2.
-Command: `make test-compilers`. All four full builds and SMTP/module integrations
-passed. The standalone C tests also passed with each compiler and `-Werror`.
+Local Linux amd64 run on 2026-12-22, GCC 16.2.1 and Clang 23.1.8.
+`make check-all` ran `make test-compilers`. All four full builds and SMTP
+integrations passed. The standalone C tests also passed with each compiler
+and `-Werror`.
 
 | Exim    | Compiler | Plugin warnings | Plugin errors | Patched Exim warnings | Patched Exim errors |
 | ------- | -------- | --------------- | ------------- | --------------------- | ------------------- |
-| 4.99.5  | GCC      | 0               | 0             | 4                     | 0                   |
-| 4.100.1 | GCC      | 0               | 0             | 3                     | 0                   |
-| 4.99.5  | Clang    | 0               | 0             | 179                   | 0                   |
-| 4.100.1 | Clang    | 0               | 0             | 183                   | 0                   |
+| 4.100.2 | GCC      | 0               | 0             | 3                     | 0                   |
+| 4.100.3 | GCC      | 0               | 0             | 3                     | 0                   |
+| 4.100.2 | Clang    | 0               | 0             | 183                   | 0                   |
+| 4.100.3 | Clang    | 0               | 0             | 183                   | 0                   |
 
 Counts are compiler diagnostic lines containing `warning:` or `error:`, not the
 compiler's summary lines. Results apply to these compilers and the documented
@@ -37,22 +38,27 @@ claim for the Exim executable.
 
 ## Corrections
 
-The broad syntax patch 0004 has been removed in both releases, along with the
+The earlier broad syntax patch has been removed, along with the
 const-iteration and write-result cleanup in patch 0003. Upstream branch syntax,
 macros and formatting are preserved. Remaining Exim diagnostics include ignored
-write results, assignment conditions, dangling else, and a 4.99.5 const conversion.
+write results, assignment conditions and dangling else.
 They are not plugin warnings or compilation errors.
 
-Only the two functional fixes in the 4.100.1 patch 0003 remain:
+Patch 0003 contains two functional fixes for both releases.
 
 - `add_tls_info_for_log()` now returns its buffer even with `DISABLE_TLS`.
-  Each 4.100.1 build extracts the actual patched function and compiles/runs a
+  Each build extracts the actual patched function and compiles/runs a
   regression checking both NULL and a populated buffer with the selected compiler.
   The original function fails this test's strict compilation.
 - `readconf_handle_option()` now negates the complete repeatability mask. Real
   Exim integration rejects duplicate singleton options and accepts repeatable
-  conditions in both releases, plus repeatable headers in 4.100.1. The original
-  4.100.1 executable incorrectly accepted the duplicate singleton test.
+  conditions and headers.
+
+For 4.100.3 only, `0004-store-range-diagnostic.patch` corrects the format of
+the integer line number in `store_verify_range()`. With the diagnostic routed
+to `fprintf` for static checking, both GCC and Clang reject the original
+helper under `-Werror=format` and accept the patched version. The test checks
+argument types without triggering a fatal allocator error.
 
 All changes are stored as versioned patches. Complete source manifests are checked
 before and after builds; the reference trees have not been modified. See

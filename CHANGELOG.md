@@ -8,10 +8,11 @@ Software version and wire-protocol version are independent. All work is experime
 
 - Strict GCC/Clang compiler matrix, separate module diagnostic logs and an audit
   distinguishing plugin results from patched Exim core results.
-- Exact-source analysis of Exim 4.99.5 and 4.100.1, with immutable source manifests.
+- Exim 4.100.2 and 4.100.3 source analysis, immutable manifests and integration patches.
+- SMTP checks for RFC 2047 header expansion and the native proc:deliver callback.
 - Native C misc module, Exim configuration aliases and fail-open Unix handshake.
 - Generic native event callback with private OBS1 ABI: all misc modules must rebuild.
-- Full dual-version GCC/Clang build and real two-recipient SMTP/delivery tests.
+- Full GCC/Clang builds and real two-recipient SMTP/delivery tests.
 - Shared C protocol vectors, standalone sanitizers/static analysis and CI definition.
 
 ### Changed
@@ -27,13 +28,15 @@ Software version and wire-protocol version are independent. All work is experime
 
 ### Removed
 
+- Support for Exim releases before 4.100.2.
 - Broad Exim control-flow and warning-cleanup patches; retain only the two
-  targeted 4.100.1 correctness fixes alongside the Observer integration hooks.
+  shared fixes and the release-specific store diagnostic correction.
 
 ### Fixed
 
-- Exim 4.100.1 logging helper returns its buffer when TLS is disabled; duplicate
-  singleton options are rejected without rejecting repeatable options.
+- Exim 4.100.3 prints the line number as an integer in the store range diagnostic.
+- In both builds the logging helper returns its buffer when TLS is
+  disabled. The parser rejects duplicate singleton options and accepts repeatable ones.
 - Avoid duplicate parallelism flags when invoking Exim recursive make.
 - Make integration depend on a successful current build for every invocation,
   including parallel `make build integration` and keep-going mode.
