@@ -62,14 +62,19 @@ int observer_listener(int dir, const char *path, const char *name) {
     return fd;
 }
 
-int observer_accept(int listener) {
+/* Only the event producer may still have the privileged delivery UID.
+   Control requests always require the worker's own UID. */
+static int accept_peer(int listener, bool submission) {
     int fd = accept4(listener, NULL, NULL, SOCK_CLOEXEC | SOCK_NONBLOCK);
-    if (fd >= 0 && !observer_peer_matches(fd, geteuid())) {
+    if (fd >= 0 && !observer_peer_matches(fd, geteuid()) &&
+        !(submission && observer_peer_matches(fd, 0))) {
         close(fd);
         return -1;
     }
     return fd;
 }
+
+int observer_accept(int listener) { return accept_peer(listener, false); }
 
 bool observer_readable(int fd, int timeout) {
     struct pollfd p = {.fd = fd, .events = POLLIN};
@@ -357,7 +362,7 @@ int observer_forward(const char *directory, const char *agent, bool durable) {
             return 1;
         if (!observer_readable(listener, pending.count && now >= pending.retry ? 0 : 500))
             continue;
-        int peer = observer_accept(listener);
+        int peer = accept_peer(listener, true);
         if (peer < 0)
             continue;
         uint8_t buf[512];
