@@ -208,22 +208,31 @@ int observer_forward(const char *directory, const char *agent) {
         const exob_field *name = observer_field(&in, EXOB_FIELD_NATIVE_NAME);
         const exob_field *id = observer_field(&in, EXOB_FIELD_EXIM_ID);
         const exob_field *stamp = observer_field(&in, EXOB_FIELD_TIMESTAMP);
-        if (!name || !stamp || !negotiate(&state, agent) ||
-            (state.negotiated & state.offered) != state.offered)
+        if (!name || !stamp)
+            continue;
+        const bool accepted = name->length == sizeof("msg:accepted") - 1 &&
+                              memcmp(name->value, "msg:accepted", name->length) == 0;
+        uint64_t required = EXOB_CAP_EVENTS;
+        if (!accepted)
+            required |= EXOB_CAP_NATIVE_EVENTS;
+        if ((accepted && !id) || !negotiate(&state, agent) ||
+            (state.negotiated & required) != required)
             continue;
         if (seq == UINT64_MAX || !reserve(dir, seq + 1))
             return 1;
         ++seq;
         char key[96];
         (void)snprintf(key, sizeof(key), "%s:%" PRIu64, server, seq);
-        exob_frame out = {
-            .version = {EXOB_MAJOR, EXOB_MINOR}, .type = EXOB_MSG_NATIVE_EVENT, .sequence = seq};
+        exob_frame out = {.version = {EXOB_MAJOR, EXOB_MINOR},
+                          .type = accepted ? EXOB_MSG_MESSAGE_ACCEPTED : EXOB_MSG_NATIVE_EVENT,
+                          .sequence = seq};
         out.fields[out.field_count++] = text_field(EXOB_FIELD_SERVER_ID, server);
         if (id)
             out.fields[out.field_count++] = *id;
         out.fields[out.field_count++] = text_field(EXOB_FIELD_EVENT_ID, key);
         out.fields[out.field_count++] = *stamp;
-        out.fields[out.field_count++] = *name;
+        if (!accepted)
+            out.fields[out.field_count++] = *name;
         if (!observer_send(state.fd, &out))
             observer_socket_close(&state);
     }

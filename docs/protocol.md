@@ -3,7 +3,7 @@
 The pinned C codec handles framing, validation and negotiation. Without
 `observer_directory` the module performs only a draft 0.1 HELLO with zero
 capabilities. With a directory, the worker negotiates events and native-events.
-It sends NATIVE_EVENT only when the agent selects both bits. The event name
+It sends MESSAGE_ACCEPTED with events alone and NATIVE_EVENT only when the agent selects both bits. The event name
 comes from Exim and the Exim ID is optional. No action expansion, address,
 header contents or free-form diagnostic crosses this link.
 

@@ -106,13 +106,20 @@ def check_events(exim, out, config, session):
                         while b"msg:complete" not in names:
                             kind, current, fields = receive(peer)
                             seq += 1
-                            assert kind == R.MSG_NATIVE_EVENT and current == seq
+                            assert current == seq
                             assert fields[R.FIELD_SERVER_ID] == b"mx-test"
                             assert fields[R.FIELD_EVENT_ID] == f"mx-test:{seq}".encode()
-                            name = fields[R.FIELD_NATIVE_NAME]
+                            if kind == R.MSG_MESSAGE_ACCEPTED:
+                                assert R.FIELD_NATIVE_NAME not in fields
+                                name = b"msg:accepted"
+                            else:
+                                assert kind == R.MSG_NATIVE_EVENT
+                                name = fields[R.FIELD_NATIVE_NAME]
                             if name.startswith((b"proc:", b"msg:")):
                                 assert fields[R.FIELD_EXIM_ID] == mid.encode(), (name,fields)
                             names.append(name)
+                        assert names.count(b"msg:accepted") == 1
+                        assert names.index(b"msg:accepted") < names.index(b"proc:deliver")
                         assert names.count(b"msg:delivery") == 2 and b"proc:deliver" in names
                         assert int(counter.read_text()) == seq
             counter.write_text("corrupt\n")

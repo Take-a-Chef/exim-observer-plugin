@@ -1,0 +1,9 @@
+--- a/src/receive.c
++++ b/src/receive.c
+@@ -4647,4 +4647,6 @@
+     message_id[0] = 0;		/* no message accepted */
+     }
++  else if (message_id[0] && !host_checking && !blackholed_by)
++    misc_mod_event(US"msg:accepted", message_id);
+   spool_data_file = NULL;
+   }

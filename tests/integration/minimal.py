@@ -93,6 +93,7 @@ def exim_runner(binary, out):
 def check_smtp_delivery(exim, out):
     result = exim(["-d+load", "-bs", "-odq"], SESSION)
     assert "Observer: module initialized" in result.stderr, result.stderr
+    assert result.stderr.count("Observer: native event msg:accepted") == 1
     accepted = re.search(r"250 OK id=([A-Za-z0-9-]+)", result.stdout)
     assert accepted, result.stdout + "\n" + result.stderr
     message = accepted[1]
@@ -125,6 +126,19 @@ def check_event_action(exim, out, config):
     assert 'event_action returned "observer-native-action"' in delivery.stderr, (
         delivery.stderr
     )
+
+
+def check_unspooled(exim, out, config):
+    try:
+        for action, expected in (("deny", "550"), ("discard", "250 OK")):
+            policy = config.replace("begin acl", "acl_smtp_data = check_data\nbegin acl\ncheck_data:\n  " + action)
+            (out / "exim.conf").write_text(policy)
+            result = exim(["-d+load", "-bs", "-odq"], SESSION)
+            assert expected in result.stdout, result.stdout
+            assert "Observer: native event msg:accepted" not in result.stderr
+            assert not list((out / "spool/input").rglob("*-H"))
+    finally:
+        (out / "exim.conf").write_text(config)
 
 
 def check_config_syntax(exim, out, config):
@@ -180,6 +194,7 @@ def main():
     assert a.version in version.stdout
     check_smtp_delivery(exim, out)
     check_event_action(exim, out, config)
+    check_unspooled(exim, out, config)
     check_config_syntax(exim, out, config)
     check_events(exim, out, config, SESSION)
     print(

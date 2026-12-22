@@ -6,6 +6,8 @@ Software version and wire-protocol version are independent. All work is experime
 
 ### Added
 
+- Send MESSAGE_ACCEPTED after successful final close of a normal spool.
+
 - OBS2 event worker with authenticated local submissions, native event forwarding and persistent sequencing.
 
 - Strict GCC/Clang compiler matrix, separate module diagnostic logs and an audit

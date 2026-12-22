@@ -26,8 +26,5 @@ helpers, DNS, internal failures and TLS callback registration need additional
 listener-aware changes. See exact locations in exim-internals.md. No claim of
 complete native event coverage is made.
 
-MESSAGE_ACCEPTED requires a separate reception hook after the successful final
-spool data close, before header-list reset; header commit alone can still be
-followed by rejection. Tracking insertion must occur before spool header commit.
-Blackhole, cutthrough and fake SMTP rejection need explicit distinct semantics.
-No extra reception patch has been added at this milestone.
+[MESSAGE_ACCEPTED](adr/0006-acceptance.md) follows successful spool close
+on both releases. It is separate from the per-recipient delivery callbacks.
