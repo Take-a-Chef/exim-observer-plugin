@@ -20,6 +20,21 @@ static uschar default_events_socket[] = "/run/exim-observer/events.sock";
 static uschar *observer_events_socket = default_events_socket;
 static observer_event_socket events = OBSERVER_EVENT_SOCKET_INIT;
 
+static void encode_hex(char *out, const unsigned char *bytes, size_t size) {
+    static const char hex[] = "0123456789abcdef";
+    for (size_t i = 0; i < size; ++i) {
+        out[2 * i] = hex[bytes[i] >> 4];
+        out[2 * i + 1] = hex[bytes[i] & 15u];
+    }
+    out[2 * size] = 0;
+}
+
+static const address_item *original_address(const address_item *addr) {
+    while (addr->parent)
+        addr = addr->parent;
+    return addr;
+}
+
 static BOOL observer_init(void *info) {
     (void)info;
     /* Config assignment follows this callback; no socket or spool access here. */
@@ -34,11 +49,7 @@ static void observer_before_spool(void) {
     unsigned char bytes[16];
     if (getrandom(bytes, sizeof(bytes), GRND_NONBLOCK) != (ssize_t)sizeof(bytes))
         return;
-    static const char hex[] = "0123456789abcdef";
-    for (size_t i = 0; i < sizeof(bytes); ++i) {
-        tracking_id[2 * i] = hex[bytes[i] >> 4];
-        tracking_id[2 * i + 1] = hex[bytes[i] & 15u];
-    }
+    encode_hex(tracking_id, bytes, sizeof(bytes));
     header_add(htype_other, "X-Observer-Tracking: %s\n", tracking_id);
 }
 
@@ -110,14 +121,8 @@ static void append_message_digest(char *buf, size_t cap) {
         if (gnutls_hash_fast(GNUTLS_DIG_SHA256, id, len, digest) != 0)
             return;
 #endif
-        static const char hex[] = "0123456789abcdef";
         memcpy(buf + used, prefix, sizeof(prefix) - 1);
-        used += sizeof(prefix) - 1;
-        for (size_t i = 0; i < sizeof(digest); ++i) {
-            buf[used++] = hex[digest[i] >> 4];
-            buf[used++] = hex[digest[i] & 15u];
-        }
-        buf[used] = 0;
+        encode_hex(buf + used + sizeof(prefix) - 1, digest, sizeof(digest));
         return;
     }
 }
@@ -141,9 +146,7 @@ static void describe(char *buf, size_t cap, const char *event, const uschar *dat
              strspn((const char *)data, "0123456789") >= 3)
         n = snprintf(buf, cap, "code=%.3s", data);
     else if (addr && !strncmp(event, "msg:", 4)) {
-        const address_item *root = addr;
-        while (root->parent)
-            root = root->parent;
+        const address_item *root = original_address(addr);
         int position = 0;
         for (int i = 0; i < recipients_count; ++i)
             if (root->address &&
@@ -289,9 +292,7 @@ static const char *diagnostic_hint(const char *msg) {
 }
 
 static void audit_delivery(audit_record *r, const address_item *addr, bool failed) {
-    const address_item *root = addr;
-    while (root->parent)
-        root = root->parent;
+    const address_item *root = original_address(addr);
     if (observer_audit_envelope) {
         const char *target = (const char *)addr->address;
         if (target && *target != '|' && *target != '/' && strchr(target, '@'))
