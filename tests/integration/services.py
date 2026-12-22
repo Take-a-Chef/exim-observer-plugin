@@ -256,3 +256,48 @@ def check_wal(exim, out, config):
             check_rejection(out, root, local, agent)
         finally:
             cfg.write_text(config)
+
+
+def check_reports(out, config):
+    """Only acknowledge a stored report and never replay it to an older agent."""
+    with tempfile.TemporaryDirectory() as tmp, socket.socket(socket.AF_UNIX, socket.SOCK_SEQPACKET) as agent:
+        root = Path(tmp)
+        local = root / "submit.sock"
+        cfg = out / "exim.conf"
+        path = str(root / "agent.sock")
+        (root / "server_id").write_text("mx-test\n")
+        (root / "sequence").write_text("0\n")
+        (root / "sequence").chmod(0o600)
+        record = root / "wal-00000000000000000001"
+        base = f"observer_directory = {root}\nobserver_wal = true\nobserver_audit = true\n"
+        base += config.replace(str(out / "missing.sock"), path)
+        envelope = "observer_audit_envelope = true\n"
+        reports = "observer_audit_reports = true\n"
+        observation = packet(R.MSG_LOCAL_OBSERVATION, {
+            R.FIELD_TIMESTAMP: number(42), R.FIELD_NATIVE_NAME: b"report:arf",
+            R.FIELD_EXIM_ID: b"1abcde-012345-AB", R.FIELD_AUDIT: b"kind=arf\nindex=1\nstage=abuse\n"})
+        try:
+            for options in (envelope, reports, envelope + reports):
+                cfg.write_text(options + base)
+                with worker(out, "Events", local), socket.socket(socket.AF_UNIX, socket.SOCK_SEQPACKET) as client:
+                    client.settimeout(4)
+                    client.connect(str(local))
+                    client.sendall(observation)
+                    if options != envelope + reports:
+                        assert client.recv(1) == b"" and not record.exists()
+                    else:
+                        assert receive(client) == (R.MSG_EVENT_ACK, 0, {
+                            R.FIELD_SERVER_ID: b"mx-test", R.FIELD_ACK_SEQUENCE: number(1)})
+                        assert record.is_file()
+            agent.bind(path)
+            agent.listen(1)
+            agent.settimeout(4)
+            with worker(out, "Events", local), agent.accept()[0] as peer:
+                peer.settimeout(4)
+                caps = int.from_bytes(receive(peer)[2][R.FIELD_CAPABILITIES], "big")
+                assert caps & R.CAP_AUDIT_REPORTS
+                peer.sendall(packet(R.MSG_HELLO_ACK, {
+                    R.FIELD_SELECTED_VERSION: VERSION, R.FIELD_CAPABILITIES: number(caps & ~R.CAP_AUDIT_REPORTS)}))
+                assert peer.recv(1) == b"" and record.is_file()
+        finally:
+            cfg.write_text(config)

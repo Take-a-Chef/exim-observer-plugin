@@ -41,7 +41,7 @@ static pid_t start(int dir, const char *path, const struct rlimit *limit) {
     assert(pid >= 0);
     if (!pid) {
         assert(setrlimit(RLIMIT_FSIZE, limit) == 0);
-        _exit(observer_forward(path, "/nonexistent/agent.sock", true));
+        _exit(observer_forward(path, "/nonexistent/agent.sock", true, false));
     }
     wait_for(dir, "submit.sock");
     return pid;

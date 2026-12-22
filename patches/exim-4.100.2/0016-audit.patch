@@ -1,12 +1,13 @@
 --- a/src/readconf.c
 +++ b/src/readconf.c
-@@ -238,4 +238,9 @@
+@@ -238,4 +238,10 @@
    { "never_users",              opt_uidlist,     {&never_users} },
    { "notifier_socket",          opt_stringptr,   {&notifier_socket} },
 +  { "observer_audit", opt_misc_module, {US"observer"} },
 +  { "observer_audit_delivery", opt_misc_module, {US"observer"} },
 +  { "observer_audit_envelope", opt_misc_module, {US"observer"} },
 +  { "observer_audit_queue", opt_misc_module, {US"observer"} },
++  { "observer_audit_reports", opt_misc_module, {US"observer"} },
 +  { "observer_audit_smtp", opt_misc_module, {US"observer"} },
    { "observer_control",        opt_misc_module, {US"observer"} },
    { "observer_directory",      opt_misc_module, {US"observer"} },

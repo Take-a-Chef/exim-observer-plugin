@@ -178,7 +178,7 @@ static void describe(char *buf, size_t cap, const char *event, const uschar *dat
 }
 
 static BOOL observer_audit, observer_audit_delivery, observer_audit_envelope, observer_audit_queue,
-    observer_audit_smtp;
+    observer_audit_reports, observer_audit_smtp;
 
 typedef struct {
     char text[4097];
@@ -504,7 +504,8 @@ static int observer_service(const uschar *mode) {
     if (strcmp((const char *)mode, "Events") != 0)
         return 1;
     return observer_forward((const char *)observer_directory_path,
-                            (const char *)observer_events_socket, observer_wal);
+                            (const char *)observer_events_socket, observer_wal,
+                            observer_audit && observer_audit_envelope && observer_audit_reports);
 }
 
 static optionlist observer_options[] = {
@@ -512,6 +513,7 @@ static optionlist observer_options[] = {
     {"observer_audit_delivery", opt_bool, {&observer_audit_delivery}},
     {"observer_audit_envelope", opt_bool, {&observer_audit_envelope}},
     {"observer_audit_queue", opt_bool, {&observer_audit_queue}},
+    {"observer_audit_reports", opt_bool, {&observer_audit_reports}},
     {"observer_audit_smtp", opt_bool, {&observer_audit_smtp}},
     {"observer_control", opt_bool, {&observer_control}},
     {"observer_directory", opt_stringptr, {&observer_directory_path}},

@@ -292,6 +292,20 @@ static event_reply read_reply(int peer, const char *server, uint64_t seq) {
                : REPLY_NONE;
 }
 
+static bool is_report(const exob_field *name) {
+    return name && name->length == 10 &&
+           (!memcmp(name->value, "report:dsn", 10) || !memcmp(name->value, "report:arf", 10));
+}
+
+static void acknowledge_report(int peer, const char *server, uint64_t seq) {
+    uint64_t value = htobe64(seq);
+    exob_frame ack = {.version = {EXOB_MAJOR, EXOB_MINOR}, .type = EXOB_MSG_EVENT_ACK};
+    ack.fields[ack.field_count++] = text_field(EXOB_FIELD_SERVER_ID, server);
+    ack.fields[ack.field_count++] =
+        (exob_field){EXOB_FIELD_ACK_SEQUENCE, 8, (const uint8_t *)&value};
+    (void)observer_send(peer, &ack);
+}
+
 static bool replay_one(int dir, backlog *pending, const char *server, observer_event_socket *state,
                        const char *agent) {
     uint64_t seq = pending->ids[pending->head];
@@ -323,6 +337,8 @@ static bool replay_one(int dir, backlog *pending, const char *server, observer_e
         need |= EXOB_CAP_EVENT_DETAILS;
     if (observer_field(&frame, EXOB_FIELD_AUDIT))
         need |= EXOB_CAP_AUDIT_EVENTS;
+    if (is_report(observer_field(&frame, EXOB_FIELD_NATIVE_NAME)))
+        need |= EXOB_CAP_AUDIT_REPORTS;
     event_reply reply = REPLY_NONE;
     if (negotiate(state, agent) && (state->negotiated & need) == need &&
         observer_send(state->fd, &frame))
@@ -357,7 +373,7 @@ static void report_backlog(int dir, const backlog *pending) {
         (void)publish_file(dir, "events.tmp", "events.status", status, (size_t)n, false);
 }
 
-int observer_forward(const char *directory, const char *agent, bool durable) {
+int observer_forward(const char *directory, const char *agent, bool durable, bool reports) {
     int dir = observer_directory(directory);
     uint64_t seq;
     if (dir < 0 || flock(dir, LOCK_EX | LOCK_NB) < 0 || !read_counter(dir, &seq))
@@ -384,8 +400,9 @@ int observer_forward(const char *directory, const char *agent, bool durable) {
     observer_event_socket state = OBSERVER_EVENT_SOCKET_INIT;
     state.offered =
         EXOB_CAP_EVENTS | EXOB_CAP_NATIVE_EVENTS | EXOB_CAP_TRACKING | EXOB_CAP_EVENT_DETAILS;
+    /* Previously accepted reports still need to drain after collection is disabled. */
     if (durable)
-        state.offered |= EXOB_CAP_DURABLE_EVENTS | EXOB_CAP_AUDIT_EVENTS;
+        state.offered |= EXOB_CAP_DURABLE_EVENTS | EXOB_CAP_AUDIT_EVENTS | EXOB_CAP_AUDIT_REPORTS;
     time_t last_report = 0;
     for (;;) {
         time_t now = time(NULL);
@@ -405,31 +422,39 @@ int observer_forward(const char *directory, const char *agent, bool durable) {
         ssize_t n = observer_readable(peer, 250)
                         ? recv(peer, buf, sizeof(buf), MSG_TRUNC | MSG_DONTWAIT)
                         : -1;
-        close(peer);
         exob_frame in;
         if (n <= 0 || (size_t)n > sizeof(buf) ||
             exob_decode(buf, (size_t)n, &in) != EXOB_ERROR_OK ||
-            in.type != EXOB_MSG_LOCAL_OBSERVATION || in.version.minor != EXOB_MINOR)
+            in.type != EXOB_MSG_LOCAL_OBSERVATION || in.version.minor != EXOB_MINOR) {
+            close(peer);
             continue;
+        }
         const exob_field *name = observer_field(&in, EXOB_FIELD_NATIVE_NAME);
         const exob_field *id = observer_field(&in, EXOB_FIELD_EXIM_ID);
         const exob_field *stamp = observer_field(&in, EXOB_FIELD_TIMESTAMP);
-        if (!name || !stamp)
+        if (!name || !stamp) {
+            close(peer);
             continue;
+        }
+        const bool report = is_report(name);
         const bool accepted = name->length == sizeof("msg:accepted") - 1 &&
                               memcmp(name->value, "msg:accepted", name->length) == 0;
         uint64_t required = EXOB_CAP_EVENTS;
         if (!accepted)
             required |= EXOB_CAP_NATIVE_EVENTS;
         const exob_field *audit = observer_field(&in, EXOB_FIELD_AUDIT);
-        if ((audit && !durable) || (accepted && !id) || pending.count == WAL_LIMIT ||
+        if ((report && (!reports || !id || !audit)) || (audit && !durable) || (accepted && !id) ||
+            pending.count == WAL_LIMIT ||
             (!durable &&
              (!negotiate(&state, agent) || (state.negotiated & required) != required))) {
+            close(peer);
             ++pending.dropped;
             continue;
         }
-        if (seq == UINT64_MAX || !reserve(dir, seq + 1))
+        if (seq == UINT64_MAX || !reserve(dir, seq + 1)) {
+            close(peer);
             return 1;
+        }
         ++seq;
         char key[96];
         (void)snprintf(key, sizeof(key), "%s:%" PRIu64, server, seq);
@@ -452,11 +477,16 @@ int observer_forward(const char *directory, const char *agent, bool durable) {
         if (audit)
             out.fields[out.field_count++] = *audit;
         if (durable) {
-            if (!persist(dir, &pending, &out))
+            if (!persist(dir, &pending, &out)) {
+                close(peer);
                 return 1;
+            }
+            if (report)
+                acknowledge_report(peer, server, seq);
         } else if (!observer_send(state.fd, &out)) {
             ++pending.dropped;
             observer_socket_close(&state);
         }
+        close(peer);
     }
 }

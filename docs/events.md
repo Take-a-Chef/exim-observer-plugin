@@ -82,3 +82,53 @@ The digest allows a private lookup across producer logs without changing
 the message or enabling observer_tracking. It is linkable private data.
 A match can be ambiguous. A missing or rewritten ID can prevent a match.
 The observer does not add a digest to the mail itself.
+
+## Optional DSN and ARF collection
+
+Upgrade the agent first. Its private audit endpoint must negotiate
+AUDIT_REPORTS before the worker can drain report records from the WAL.
+An older agent can stall replay at the first report. Keep both versions
+compatible until all pending records have drained.
+
+The worker accepts reports only when observer_enabled, observer_wal,
+observer_audit, observer_audit_envelope and observer_audit_reports are
+enabled. The last option defaults to false. Restart the events worker
+after changing it. The submission socket is private to the worker UID.
+
+Use a separate unseen router before the normal delivery router, scoped to
+dedicated local mailboxes with a trusted ingress policy. The following
+example needs the pipe transport. Substitute the domain, local parts, worker
+account and socket path used by the installation. Keep ordinary delivery
+configured for these addresses.
+
+```exim
+# routers
+observer_reports:
+  driver = accept
+  domains = reports.example.org
+  local_parts = bounces : feedback
+  condition = ${if <{$message_size}{2097153}{yes}{no}}
+  unseen
+  transport = observer_report_pipe
+
+# transports
+observer_report_pipe:
+  driver = pipe
+  command = /usr/bin/exim-observer-agent report -socket /var/lib/exim-observer/submit.sock -id $message_exim_id
+  user = mail
+  group = mail
+  message_prefix =
+  message_suffix =
+  timeout = 15s
+  ignore_status
+  log_output
+```
+
+The pipe invokes the agent binary once per routed copy. The process reads
+the report from stdin and waits for a local WAL acknowledgement per
+recipient. No extra daemon or external callback is needed. The example
+ignores nonzero exit status so an unsupported report or missing worker
+does not generate a new bounce. Monitor pipe diagnostics and WAL health.
+A failed submission can leave a partial recipient set. Reprocessing an
+entire report can duplicate earlier observations. A report is an external
+claim and must never drive delivery decisions or automatic suppression.
