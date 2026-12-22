@@ -216,3 +216,10 @@ in `src/string.c:1851`. Patch 0004 changes that conversion to `%d`.
 The regression compiles the extracted helper with format checking enabled.
 
 Patch 0009 extends OBS2 to [OBS3](adr/0007-tracking.md) for header insertion.
+
+On both releases patch 0010 reuses the service entry after tcp_init and the
+spool chdir. Control uses exim_fork, queue_count, spool_sname, mac_ismsgid,
+spool_open_datafile, message_subdir, spool_read_header, header_list,
+f.deliver_freeze, spool_data_start_offset, message_logs and spool_fname as
+described above. The page scan checks both lengths from local_scan.h without
+allocating regex match data per entry. See [ADR 0008](adr/0008-control.md).

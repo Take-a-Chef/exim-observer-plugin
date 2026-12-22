@@ -6,6 +6,8 @@ Software version and wire-protocol version are independent. All work is experime
 
 ### Added
 
+- Isolated queue queries and gated, bounded header, body and log inspection.
+
 - Optional tracking header before spool commit and negotiated acceptance correlation.
 
 - Observe ACL failures, deferrals, DNS failures, internal failures and peer certificates.

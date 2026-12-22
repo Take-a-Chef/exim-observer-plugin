@@ -1,0 +1,347 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
+#include "exim.h"
+#include "service.h"
+#include <dirent.h>
+#include <endian.h>
+#include <sys/file.h>
+#include <sys/wait.h>
+
+enum { PAGE_LIMIT = 128, CHUNK_LIMIT = 32768 };
+typedef struct {
+    exob_frame frame;
+    uint64_t number;
+    uint8_t frozen;
+    uint8_t bytes[CHUNK_LIMIT];
+} reply;
+
+static uint64_t read_number(const exob_field *field) {
+    uint64_t value;
+    memcpy(&value, field->value, sizeof(value));
+    return be64toh(value);
+}
+
+static void add_field(reply *out, uint16_t tag, const void *value, size_t length) {
+    out->frame.fields[out->frame.field_count++] = (exob_field){tag, (uint16_t)length, value};
+}
+
+static void send_error(int peer, const exob_field *request, uint16_t code) {
+    exob_frame err = {.version = {EXOB_MAJOR, EXOB_MINOR}, .type = EXOB_MSG_ERROR};
+    if (request)
+        err.fields[err.field_count++] = *request;
+    uint16_t wire = htobe16(code);
+    err.fields[err.field_count++] = (exob_field){EXOB_FIELD_ERROR_CODE, 2, (const uint8_t *)&wire};
+    (void)observer_send(peer, &err);
+}
+
+static bool read_packet(int peer, uint8_t *wire, exob_frame *frame) {
+    if (!observer_readable(peer, 2000))
+        return false;
+    size_t cap = EXOB_HEADER_SIZE + EXOB_MAX_PAYLOAD;
+    ssize_t n = recv(peer, wire, cap, MSG_TRUNC | MSG_DONTWAIT);
+    uint16_t rc =
+        n <= 0 || (size_t)n > cap ? EXOB_ERROR_INVALID_FRAME : exob_decode(wire, (size_t)n, frame);
+    if (!rc && frame->version.minor != EXOB_MINOR)
+        rc = EXOB_ERROR_UNSUPPORTED_VERSION;
+    if (rc)
+        send_error(peer, NULL, rc);
+    return !rc;
+}
+
+static bool handshake(int peer, uint64_t *caps) {
+    uint8_t wire[EXOB_HEADER_SIZE + EXOB_MAX_PAYLOAD];
+    exob_frame in;
+    if (!read_packet(peer, wire, &in))
+        return false;
+    if (in.type != EXOB_MSG_HELLO) {
+        send_error(peer, NULL, EXOB_ERROR_INVALID_REQUEST);
+        return false;
+    }
+    const uint8_t *low = observer_field(&in, EXOB_FIELD_MIN_VERSION)->value;
+    const uint8_t *high = observer_field(&in, EXOB_FIELD_MAX_VERSION)->value;
+    exob_range offered = {{low[0], low[1]}, {high[0], high[1]}};
+    exob_version version = {EXOB_MAJOR, EXOB_MINOR};
+    exob_range local = {version, version};
+    uint16_t rc =
+        exob_negotiate(offered, local, read_number(observer_field(&in, EXOB_FIELD_CAPABILITIES)),
+                       *caps, &version, caps);
+    if (rc) {
+        send_error(peer, NULL, rc);
+        return false;
+    }
+    uint8_t selected[] = {version.major, version.minor};
+    uint64_t bits = htobe64(*caps);
+    exob_frame ack = {.version = version,
+                      .type = EXOB_MSG_HELLO_ACK,
+                      .field_count = 2,
+                      .fields = {{EXOB_FIELD_SELECTED_VERSION, 2, selected},
+                                 {EXOB_FIELD_CAPABILITIES, 8, (const uint8_t *)&bits}}};
+    return observer_send(peer, &ack);
+}
+
+typedef struct {
+    size_t count, limit;
+    const char *after;
+    char ids[PAGE_LIMIT][MESSAGE_ID_LENGTH + 1];
+} queue_page;
+
+/* Keep just the first page after the cursor, regardless of spool size or readdir order. */
+static void collect_id(queue_page *page, const char *name) {
+    size_t len = strlen(name);
+    if ((len != MESSAGE_ID_LENGTH + 2 && len != MESSAGE_ID_LENGTH_OLD + 2) ||
+        strcmp(name + len - 2, "-H"))
+        return;
+    char id[MESSAGE_ID_LENGTH + 1];
+    memcpy(id, name, len - 2);
+    id[len - 2] = 0;
+    /* Exim regex_match allocates match data in its pool on every call. */
+    size_t dash = MESSAGE_ID_TIME_LEN + 1 +
+                  (len == MESSAGE_ID_LENGTH + 2 ? MESSAGE_ID_PID_LEN : MESSAGE_ID_PID_LEN_OLD);
+    for (size_t i = 0; i < len - 2; ++i) {
+        if (i == MESSAGE_ID_TIME_LEN || i == dash) {
+            if (id[i] != '-')
+                return;
+        } else if (!isalnum((unsigned char)id[i]))
+            return;
+    }
+    if (strcmp(id, page->after) <= 0)
+        return;
+    size_t pos = 0;
+    while (pos < page->count && strcmp(page->ids[pos], id) < 0)
+        ++pos;
+    if (pos == page->limit || (pos < page->count && !strcmp(page->ids[pos], id)))
+        return;
+    if (page->count < page->limit)
+        ++page->count;
+    if (pos + 1 < page->count)
+        memmove(page->ids[pos + 1], page->ids[pos], (page->count - pos - 1) * sizeof(page->ids[0]));
+    memcpy(page->ids[pos], id, len - 1);
+}
+
+static bool scan_queue(int fd, queue_page *page, bool top) {
+    DIR *stream = fdopendir(fd);
+    if (!stream) {
+        close(fd);
+        return false;
+    }
+    bool ok;
+    for (;;) {
+        errno = 0;
+        struct dirent *entry = readdir(stream);
+        if (!entry) {
+            ok = errno == 0;
+            break;
+        }
+        const char *name = entry->d_name;
+        if (top && strlen(name) == 1 && isalnum((unsigned char)name[0])) {
+            int sub = openat(fd, name, O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW);
+            if (sub < 0 && errno == ENOENT)
+                continue;
+            if (sub < 0 || !scan_queue(sub, page, false)) {
+                ok = false;
+                break;
+            }
+        } else
+            collect_id(page, name);
+    }
+    closedir(stream);
+    return ok;
+}
+
+static uint16_t list_queue(reply *out, const char *after, uint64_t limit) {
+    if (limit > PAGE_LIMIT)
+        return EXOB_ERROR_INVALID_REQUEST;
+    queue_page page = {.limit = (size_t)limit, .after = after};
+    int fd = open((const char *)spool_sname(CUS "input", CUS ""),
+                  O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW);
+    if (fd < 0 ? errno != ENOENT : !scan_queue(fd, &page, true))
+        return EXOB_ERROR_TEMPORARY_ERROR;
+    size_t len = 0, last = 0;
+    for (size_t i = 0; i < page.count; ++i) {
+        last = len;
+        size_t size = strlen(page.ids[i]);
+        memcpy(out->bytes + len, page.ids[i], size);
+        len += size;
+        out->bytes[len++] = '\n';
+    }
+    add_field(out, EXOB_FIELD_DATA, out->bytes, len);
+    if (page.count == page.limit)
+        add_field(out, EXOB_FIELD_CURSOR, out->bytes + last, len - last - 1);
+    return EXOB_ERROR_OK;
+}
+
+static size_t read_headers(uint8_t *buf, uint64_t offset, size_t limit) {
+    size_t used = 0;
+    for (const header_line *h = header_list; h && used < limit; h = h->next) {
+        if (h->type == htype_old || h->slen <= 0)
+            continue;
+        size_t len = (size_t)h->slen;
+        if (offset >= len) {
+            offset -= len;
+            continue;
+        }
+        len -= (size_t)offset;
+        if (len > limit - used)
+            len = limit - used;
+        memcpy(buf + used, h->text + offset, len);
+        used += len;
+        offset = 0;
+    }
+    return used;
+}
+
+/* Each request owns a fresh process. Keep the data lock through the response. */
+static uint16_t inspect_message(reply *out, uint16_t kind, const uschar *id, uint64_t offset,
+                                uint64_t limit) {
+    if (limit > CHUNK_LIMIT)
+        return EXOB_ERROR_INVALID_REQUEST;
+    int fd = spool_open_datafile(id);
+    if (fd < 0) {
+        if (!errno)
+            return EXOB_ERROR_MESSAGE_BUSY;
+        return errno == ENOENT ? EXOB_ERROR_MESSAGE_NOT_FOUND : EXOB_ERROR_TEMPORARY_ERROR;
+    }
+    struct stat st;
+    uint64_t start = spool_data_start_offset(id);
+    if (fstat(fd, &st) < 0 || !S_ISREG(st.st_mode) || st.st_size < (off_t)start)
+        return EXOB_ERROR_TEMPORARY_ERROR;
+    uschar name[MESSAGE_ID_LENGTH + 3];
+    (void)snprintf((char *)name, sizeof(name), "%s-H", id);
+    const uschar *path = spool_fname(CUS "input", message_subdir, name, CUS "");
+    struct stat header_stat;
+    if (lstat((const char *)path, &header_stat) < 0 || !S_ISREG(header_stat.st_mode) ||
+        spool_read_header(name, kind == EXOB_MSG_MESSAGE_GET_HEADERS, TRUE) != spool_read_OK)
+        return EXOB_ERROR_TEMPORARY_ERROR;
+    if (kind == EXOB_MSG_QUEUE_GET) {
+        out->frozen = f.deliver_freeze ? 1 : 0;
+        out->number = htobe64((uint64_t)st.st_size - start);
+        add_field(out, EXOB_FIELD_FROZEN, &out->frozen, 1);
+        add_field(out, EXOB_FIELD_BODY_SIZE, &out->number, 8);
+        return EXOB_ERROR_OK;
+    }
+    size_t len = 0;
+    if (kind == EXOB_MSG_MESSAGE_GET_HEADERS) {
+        len = read_headers(out->bytes, offset, (size_t)limit);
+    } else {
+        if (kind == EXOB_MSG_MESSAGE_GET_LOG) {
+            path = spool_fname(CUS "msglog", message_subdir, id, CUS "");
+            fd = open((const char *)path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
+            if (fd < 0)
+                return errno == ENOENT ? EXOB_ERROR_MESSAGE_NOT_FOUND : EXOB_ERROR_TEMPORARY_ERROR;
+            if (fstat(fd, &st) < 0 || !S_ISREG(st.st_mode) || st.st_size < 0)
+                return EXOB_ERROR_TEMPORARY_ERROR;
+            start = 0;
+        }
+        if (offset < (uint64_t)st.st_size - start) {
+            ssize_t n = pread(fd, out->bytes, (size_t)limit, (off_t)(start + offset));
+            if (n < 0)
+                return EXOB_ERROR_TEMPORARY_ERROR;
+            len = (size_t)n;
+        }
+    }
+    add_field(out, EXOB_FIELD_DATA, out->bytes, len);
+    return EXOB_ERROR_OK;
+}
+
+static const struct {
+    uint16_t request, response;
+    uint64_t gate;
+} commands[] = {
+    {EXOB_MSG_QUEUE_COUNT, EXOB_MSG_QUEUE_COUNT_RESPONSE, EXOB_CAP_QUEUE_COUNT},
+    {EXOB_MSG_QUEUE_LIST, EXOB_MSG_QUEUE_LIST_RESPONSE, EXOB_CAP_CONTROL_V1 | EXOB_CAP_QUEUE_LIST},
+    {EXOB_MSG_QUEUE_GET, EXOB_MSG_QUEUE_GET_RESPONSE, EXOB_CAP_CONTROL_V1 | EXOB_CAP_QUEUE_LIST},
+    {EXOB_MSG_MESSAGE_GET_HEADERS, EXOB_MSG_MESSAGE_GET_HEADERS_RESPONSE,
+     EXOB_CAP_CONTROL_V1 | EXOB_CAP_MESSAGE_HEADERS},
+    {EXOB_MSG_MESSAGE_GET_BODY, EXOB_MSG_MESSAGE_GET_BODY_RESPONSE,
+     EXOB_CAP_CONTROL_V1 | EXOB_CAP_MESSAGE_BODY},
+    {EXOB_MSG_MESSAGE_GET_LOG, EXOB_MSG_MESSAGE_GET_LOG_RESPONSE,
+     EXOB_CAP_CONTROL_V1 | EXOB_CAP_MESSAGE_LOG},
+};
+
+static uint16_t dispatch(const exob_frame *in, reply *out, uint64_t caps) {
+    size_t i = 0;
+    while (i < sizeof(commands) / sizeof(commands[0]) && commands[i].request != in->type)
+        ++i;
+    if (i == sizeof(commands) / sizeof(commands[0]))
+        return EXOB_ERROR_UNSUPPORTED_MESSAGE;
+    if ((caps & commands[i].gate) != commands[i].gate)
+        return EXOB_ERROR_UNSUPPORTED_CAPABILITY;
+    out->frame.type = commands[i].response;
+    if (in->type == EXOB_MSG_QUEUE_COUNT) {
+        out->number = htobe64(queue_count());
+        add_field(out, EXOB_FIELD_QUEUE_COUNT, &out->number, 8);
+        return EXOB_ERROR_OK;
+    }
+    const exob_field *field = observer_field(
+        in, in->type == EXOB_MSG_QUEUE_LIST ? EXOB_FIELD_CURSOR : EXOB_FIELD_EXIM_ID);
+    char id[MESSAGE_ID_LENGTH + 1] = {0};
+    if (field) {
+        if (field->length > MESSAGE_ID_LENGTH)
+            return EXOB_ERROR_INVALID_MESSAGE_ID;
+        memcpy(id, field->value, field->length);
+        if (!mac_ismsgid(CUS id))
+            return EXOB_ERROR_INVALID_MESSAGE_ID;
+    }
+    const exob_field *bound = observer_field(in, EXOB_FIELD_LIMIT);
+    uint64_t limit = bound ? read_number(bound) : 0;
+    if (in->type == EXOB_MSG_QUEUE_LIST)
+        return list_queue(out, id, limit);
+    const exob_field *offset = observer_field(in, EXOB_FIELD_OFFSET);
+    return inspect_message(out, in->type, CUS id, offset ? read_number(offset) : 0, limit);
+}
+
+static void serve(int peer, uint64_t caps) {
+    if (!handshake(peer, &caps))
+        return;
+    uint8_t wire[EXOB_HEADER_SIZE + EXOB_MAX_PAYLOAD];
+    exob_frame in;
+    if (!read_packet(peer, wire, &in))
+        return;
+    const exob_field *request = observer_field(&in, EXOB_FIELD_REQUEST_ID);
+    if (!request) {
+        send_error(peer, NULL, EXOB_ERROR_INVALID_REQUEST);
+        return;
+    }
+    reply out = {
+        .frame = {.version = {EXOB_MAJOR, EXOB_MINOR}, .field_count = 1, .fields = {*request}}};
+    uint16_t rc = dispatch(&in, &out, caps);
+    if (rc)
+        send_error(peer, request, rc);
+    else
+        (void)observer_send(peer, &out.frame);
+}
+
+int observer_control_service(const char *directory, bool inspection) {
+    int dir = observer_directory(directory);
+    if (dir < 0)
+        return 1;
+    int lockfd = openat(dir, "control.lock", O_CREAT | O_RDWR | O_CLOEXEC | O_NOFOLLOW, 0600);
+    if (lockfd < 0 || flock(lockfd, LOCK_EX | LOCK_NB) < 0)
+        return 1;
+    int listener = observer_listener(dir, directory, "control.sock");
+    if (listener < 0)
+        return 1;
+    uint64_t caps = EXOB_CAP_CONTROL_V1 | EXOB_CAP_QUEUE_LIST | EXOB_CAP_QUEUE_COUNT;
+    if (inspection) {
+        caps |= EXOB_CAP_MESSAGE_HEADERS | EXOB_CAP_MESSAGE_BODY;
+        if (message_logs)
+            caps |= EXOB_CAP_MESSAGE_LOG;
+    }
+    for (;;) {
+        int peer = observer_accept(listener);
+        if (peer < 0)
+            continue;
+        pid_t child = exim_fork(CUS "observer control");
+        if (!child) {
+            close(listener);
+            close(lockfd);
+            close(dir);
+            serve(peer, caps);
+            _exit(0);
+        }
+        close(peer);
+        if (child > 0) {
+            while (waitpid(child, NULL, 0) < 0 && errno == EINTR) {
+            }
+        }
+    }
+}

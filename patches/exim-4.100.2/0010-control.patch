@@ -1,0 +1,22 @@
+--- a/src/readconf.c
++++ b/src/readconf.c
+@@ -238,7 +238,9 @@
+   { "never_users",              opt_uidlist,     {&never_users} },
+   { "notifier_socket",          opt_stringptr,   {&notifier_socket} },
++  { "observer_control",        opt_misc_module, {US"observer"} },
+   { "observer_directory",      opt_misc_module, {US"observer"} },
+   { "observer_enabled",        opt_misc_module, {US"observer"} },
+   { "observer_events_socket",  opt_misc_module, {US"observer"} },
++  { "observer_inspection",     opt_misc_module, {US"observer"} },
+   { "observer_tracking",       opt_misc_module, {US"observer"} },
+ #ifndef DISABLE_TLS
+--- a/src/exim.c
++++ b/src/exim.c
+@@ -2537,5 +2537,6 @@
+ 	/* Dedicated, unprivileged module worker. Do not mix with other modes. */
+ 	case 'O':
+-	  if (argc != 2 || Ustrcmp(argrest, "bserverEvents") != 0)
++	  if (argc != 2 || (Ustrcmp(argrest, "bserverEvents") != 0
++			 && Ustrcmp(argrest, "bserverControl") != 0))
+ 	    badarg = TRUE;
+ 	  else module_service = argrest + 7;

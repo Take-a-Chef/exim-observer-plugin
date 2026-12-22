@@ -40,3 +40,18 @@ outgoing mail even with the event worker offline. The default leaves mail
 untouched. Only MESSAGE_ACCEPTED carries the generated tracking_id and only
 with negotiated tracking. Join delivery events by server_id and exim_id.
 See [ADR 0007](adr/0007-tracking.md).
+
+## Local queue service
+
+Set `observer_enabled = true`, `observer_control = true` and an absolute
+`observer_directory` as above. Start `exim -bObserverControl` as the Exim
+account. This service owns control.sock and control.lock. It can run without
+the event worker or its sequence files. Send one HELLO then one command per
+SEQPACKET connection, using the pinned [control contract](https://github.com/Take-a-Chef/exim-observer-protocol/blob/4cf653916f5ed18bb8fad15eedfb4d19b321e8d1/docs/control.md).
+
+The service exposes count, lexical pages of up to 128 IDs and single-message
+frozen state and body size on the default queue. Each page rescans the queue.
+Only `observer_inspection = true` enables message headers, body and, when
+message_logs is enabled, message log reads in chunks up to 32768 bytes. Treat
+these bytes as private untrusted data. Busy messages can be queried later.
+All switches default off. See [ADR 0008](adr/0008-control.md).

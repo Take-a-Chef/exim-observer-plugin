@@ -3,7 +3,8 @@
 Treat SMTP headers, Exim metadata and local socket bytes as untrusted. The module
 uses the shared bounded protocol decoder, does not expose pointers or Exim layouts,
 and does not allocate according to peer lengths. The handshake receive buffer is
-bounded by the shared maximum. There are no control commands or message reads.
+bounded by the shared maximum. Queue access requires the separate
+[control service](adr/0008-control.md) and explicit configuration.
 
 Nonblocking event failure must leave SMTP acceptance and delivery unchanged. Native
 callbacks return OK or void; counters replace repeated normal logging. Debug event

@@ -161,6 +161,7 @@ def compile_module(work, output, cc, version, protocol, binary):
                 "-I" + str(protocol / "c/include"),
                 str(ROOT / "src/observer.c"),
                 str(ROOT / "src/service.c"),
+                str(ROOT / "src/control.c"),
                 str(ROOT / "src/event_socket.c"),
                 str(protocol / "c/src/codec.c"),
                 str(protocol / "c/src/validation.c"),
