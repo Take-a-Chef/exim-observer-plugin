@@ -35,6 +35,7 @@ def run(argv, cwd, log):
 def parse_args():
     ap = argparse.ArgumentParser()
     ap.add_argument("--version", choices=EXIM_VERSIONS, required=True)
+    ap.add_argument("--tls", choices=["openssl", "gnutls"])
     ap.add_argument("--cc", choices=["gcc", "clang"], default="gcc")
     ap.add_argument(
         "--source-root",
@@ -67,7 +68,10 @@ def run_core_regressions(work, cc, log):
     )
 
 
-def write_local_makefile(work, output, cc):
+def write_local_makefile(work, output, cc, tls=None):
+    tls_config = "DISABLE_TLS=yes"
+    if tls:
+        tls_config = f"USE_{tls.upper()}=yes\nUSE_{tls.upper()}_PC={tls}"
     uid = os.getuid() or 65534
     gid = os.getgid() if os.getuid() else 65534
     (work / "Local").mkdir(exist_ok=True)
@@ -89,7 +93,7 @@ CFLAGS=-O2 -g -D_FILE_OFFSET_BITS=64 -D_LARGEFILE_SOURCE -std=gnu11
 USE_GDBM=yes
 DBMLIB=-lgdbm
 PCRE2_CONFIG=yes
-DISABLE_TLS=yes
+{tls_config}
 DISABLE_DKIM=yes
 DISABLE_DNSSEC=yes
 DISABLE_EXIM_FILTER=yes
@@ -100,6 +104,7 @@ ROUTER_REDIRECT=yes
 TRANSPORT_APPENDFILE=yes
 TRANSPORT_SMTP=yes
 LOOKUP_LSEARCH=yes
+LOOKUP_DNSDB=yes
 EXTRALIBS=-ldl
 EXTRALIBS_EXIM=-rdynamic
 EXIM_MONITOR=
@@ -181,7 +186,7 @@ def main():
     source = (a.source_root / ("exim-" + a.version)).resolve()
     protocol = a.protocol_root.resolve()
     verify_sources(source, a.version)
-    output = ROOT / "build" / (a.version + "-" + a.cc)
+    output = ROOT / "build" / (a.version + "-" + a.cc + ("-" + a.tls if a.tls else ""))
     output.mkdir(parents=True, exist_ok=True)
     (output / "modules").mkdir(exist_ok=True)
     log_name = "patch.log" if a.patch_only else "build.log"
@@ -197,7 +202,7 @@ def main():
                     print(a.version, "patches apply without fuzz")
                     return
                 run_core_regressions(work, a.cc, log)
-                write_local_makefile(work, output, a.cc)
+                write_local_makefile(work, output, a.cc, a.tls)
                 binary = compile_exim(work, log)
                 compile_module(work, output, a.cc, a.version, protocol, binary)
                 install_artifacts(binary, output)

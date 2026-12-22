@@ -1,0 +1,87 @@
+--- a/src/smtp_in.c
++++ b/src/smtp_in.c
+@@ -3220,4 +3220,6 @@
+ if (drop) rc = FAIL;
+ 
++misc_mod_event(rc == FAIL ? US"smtp:reject" : US"smtp:defer", NULL);
++
+ /* Set the default SMTP code, and allow a user message to change it. */
+ 
+--- a/src/transports/smtp.c
++++ b/src/transports/smtp.c
+@@ -715,5 +715,8 @@
+ 
+ if (!action)
++  {
++  misc_mod_event(evstr, NULL);
+   return;
++  }
+ 
+ save_domain = deliver_domain;
+--- a/src/dns.c
++++ b/src/dns.c
+@@ -1166,5 +1166,7 @@
+ 	{ s = tp->event_action; break; }
+ 
+-  if (s)
++  if (!s)
++    misc_mod_event(US"dns:fail", NULL);
++  else
+     {
+     if (Ustrchr(name, ':'))	/* unlikely, but may as well bugproof */
+--- a/src/tls-openssl.c
++++ b/src/tls-openssl.c
+@@ -1052,5 +1052,7 @@
+ 
+ ev = tlsp == &tls_out ? client_static_state->event_action : event_action;
+-if (ev)
++if (!ev)
++  misc_mod_event(US"tls:cert", NULL);
++else
+   {
+   DEBUG(tls) debug_printf("verify_event: %s %d\n", what, depth);
+--- a/src/tls-gnu.c
++++ b/src/tls-gnu.c
+@@ -2519,4 +2519,11 @@
+ exim_gnutls_peer_err(US"cert 0");
+ 
++#ifndef DISABLE_EVENT
++/* Observe the presented chain without installing a verification callback. */
++if (!state->event_action)
++  for (unsigned i = 0; i < cert_list_size; i++)
++    misc_mod_event(US"tls:cert", NULL);
++#endif
++
+ state->tlsp->peercert = state->peercert = crt;
+ 
+--- a/src/deliver.c
++++ b/src/deliver.c
+@@ -1669,4 +1669,5 @@
+ else if (result == DEFER || result == PANIC)
+   {
++  misc_mod_event(US"msg:address:defer", NULL);
+   if (result == PANIC) logflags |= LOG_PANIC;
+ 
+@@ -7530,4 +7531,6 @@
+ 
+ #ifndef DISABLE_EVENT
++      if (process_recipients != RECIP_ACCEPT && !event_action)
++	misc_mod_event(US"msg:fail:internal", NULL);
+       if (process_recipients != RECIP_ACCEPT && event_action)
+ 	{
+--- a/src/queue.c
++++ b/src/queue.c
+@@ -1485,9 +1485,11 @@
+       {
+ #ifndef DISABLE_EVENT
+-      if (event_action) for (int i = 0; i < recipients_count; i++)
++      for (int i = 0; i < recipients_count; i++)
+ 	{
+ 	const tree_node * delivered =
+ 	  tree_search(tree_nonrecipients, recipients_list[i].address);
+-	if (!delivered)
++	if (!delivered && !event_action)
++	  misc_mod_event(US"msg:fail:internal", NULL);
++	else if (!delivered)
+ 	  {
+ 	  const uschar * save_local = deliver_localpart;

@@ -51,8 +51,8 @@ callbacks perform only a nonblocking, zero-capability agent handshake.
 
 Native `event_raise` calls notify the module even without event_action. With
 `-d+load`, the module logs native event names only. Existing event_action expansion
-continues unchanged. Some upstream call sites have additional guards, documented
-in [events](docs/events.md); this is not complete lifecycle coverage.
+continues unchanged. See [events](docs/events.md) for additional callbacks, their
+scope and the optional mutual TLS tests.
 
 ## References
 

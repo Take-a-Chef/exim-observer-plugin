@@ -6,6 +6,8 @@ Software version and wire-protocol version are independent. All work is experime
 
 ### Added
 
+- Observe ACL failures, deferrals, DNS failures, internal failures and peer certificates.
+
 - Send MESSAGE_ACCEPTED after successful final close of a normal spool.
 
 - OBS2 event worker with authenticated local submissions, native event forwarding and persistent sequencing.

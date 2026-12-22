@@ -70,3 +70,9 @@ fetch-sources:
 .PHONY: test-build
 test-build:
 	python3 -m unittest discover -s tests/build -v
+
+.PHONY: test-tls tls-openssl tls-gnutls
+test-tls: tls-openssl tls-gnutls
+tls-openssl tls-gnutls: tls-%: check-protocol
+	python3 scripts/build-exim.py --version $(EXIM_VERSION) --cc gcc --source-root $(EXIM_SOURCE_ROOT) --protocol-root $(PROTOCOL_ROOT) --tls $*
+	PROTOCOL_ROOT=$(PROTOCOL_ROOT) python3 tests/integration/tls.py $(EXIM_VERSION)-gcc-$*

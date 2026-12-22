@@ -21,10 +21,22 @@ NATIVE_EVENT. The table describes the separate typed schemas.
 | proc:deliver                          | Process start, not proof of delivery | Contract pending     |
 | auth/dns/tcp/smtp/tls events          | Preserve native category and scope   | Contract pending     |
 
-`event_raise` does not cover calls suppressed by upstream action guards. SMTP defer
-helpers, DNS, internal failures and TLS callback registration need additional
-listener-aware changes. See exact locations in exim-internals.md. No claim of
-complete native event coverage is made.
+Patch 0008 observes SMTP transport deferrals, DNS lookup failures and
+internal failures when a missing action would skip dispatch. ACL failures in
+`smtp_handle_acl_fail` emit `smtp:reject` or `smtp:defer`. The address result path
+emits `msg:address:defer` independently of transport attempts. A single failure
+can generate observations at more than one scope.
+
+OpenSSL observes the existing verification callback. GnuTLS observes the
+presented chain during peer status processing if there is no event action.
+Neither backend enables verification or changes its decision. `tls:cert` means
+a certificate was observed and says nothing about trust. Paths without peer
+certificate processing need not emit this event.
+
+Run `make test-tls EXIM_VERSION=4.100.3` (or 4.100.2) with the OpenSSL CLI,
+pkg-config and both development libraries to exercise mutual TLS on loopback.
+The default suite also covers DATA denial, temporary failure, numeric A lookup
+failure, local delivery deferral and removal of the outstanding recipient.
 
 [MESSAGE_ACCEPTED](adr/0006-acceptance.md) follows successful spool close
 on both releases. It is separate from the per-recipient delivery callbacks.

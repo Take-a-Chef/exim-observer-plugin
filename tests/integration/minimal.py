@@ -130,11 +130,14 @@ def check_event_action(exim, out, config):
 
 def check_unspooled(exim, out, config):
     try:
-        for action, expected in (("deny", "550"), ("discard", "250 OK")):
+        for action, expected in (("deny", "550"), ("defer", "451"), ("discard", "250 OK")):
             policy = config.replace("begin acl", "acl_smtp_data = check_data\nbegin acl\ncheck_data:\n  " + action)
             (out / "exim.conf").write_text(policy)
             result = exim(["-d+load", "-bs", "-odq"], SESSION)
             assert expected in result.stdout, result.stdout
+            if action != "discard":
+                event = "smtp:reject" if action == "deny" else "smtp:defer"
+                assert result.stderr.count("Observer: native event " + event) == 1, result.stderr
             assert "Observer: native event msg:accepted" not in result.stderr
             assert not list((out / "spool/input").rglob("*-H"))
     finally:
@@ -195,6 +198,20 @@ def main():
     check_smtp_delivery(exim, out)
     check_event_action(exim, out, config)
     check_unspooled(exim, out, config)
+    # Exim rejects numeric A queries locally, without consulting the resolver.
+    dns = exim(["-d+load", "-be", "${lookup dnsdb{a=127.0.0.1}{ok}{missing}}"])
+    assert "missing" in dns.stdout and "Observer: native event dns:fail" in dns.stderr
+    try:
+        (out / "exim.conf").write_text(config.replace("file = " + str(out / "mail/one"),
+                                                      "file = " + str(out / "mail")))
+        queued = exim(["-bs", "-odq"], SESSION)
+        mid = re.search(r"250 OK id=([A-Za-z0-9-]+)", queued.stdout)[1]
+        deferred = exim(["-d+load", "-M", mid])
+        assert "Observer: native event msg:address:defer" in deferred.stderr
+        removed = exim(["-d+load", "-Mrm", mid])
+        assert "Observer: native event msg:fail:internal" in removed.stderr
+    finally:
+        (out / "exim.conf").write_text(config)
     check_config_syntax(exim, out, config)
     check_events(exim, out, config, SESSION)
     print(

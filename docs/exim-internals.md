@@ -166,7 +166,7 @@ do not circumvent the native privilege model.
 3. To remove gated event blind spots: `src/transports/smtp.c`, `src/dns.c`,
    `src/queue.c`, `src/deliver.c`, and TLS backend registration/verify guards in
    `src/tls-openssl.c` / `src/tls-gnu.c`. Apply only scoped listener-aware changes,
-   never an unrelated formatting pass. TLS remains unclaimed until tested.
+   never an unrelated formatting pass. Patch 0008 covers these guards and adds smtp_handle_acl_fail and post_process_one notifications. See [events](events.md) for TLS coverage.
 4. Later lifecycle hooks: `src/receive.c` needs a pre-spool header callback and a
    separately gated post-close acceptance notification. Recipient/rejection and
    local-defer coverage require distinct audited hooks. Freeze/thaw notification

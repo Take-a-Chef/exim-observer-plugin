@@ -64,7 +64,8 @@ Other constraints identified in the sources:
 CI configuration is included, but no hosted CI run has been performed. The locked
 protocol revision must be available in Take-a-Chef/exim-observer-protocol before its
 checkout step can succeed. Minimal integration builds disable TLS, DKIM, DNSSEC,
-filters and optional authentication libraries; their behavior is not covered.
+filters and optional authentication libraries. Separate GCC builds exercise
+mutual STARTTLS with OpenSSL and GnuTLS on both releases.
 
 Compiler warnings are audited separately for the plugin and Exim core. See
 [compiler audit](docs/compiler-audit.md): the plugin passes `-Werror` with both
