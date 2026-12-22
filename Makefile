@@ -40,6 +40,7 @@ format fmt:
 format-check:
 	clang-format --dry-run --Werror src/*.c src/*.h src/compat/*.h tests/unit/*.c
 lint:
+	python3 $(PROTOCOL_ROOT)/tools/check-content.py
 	clang-tidy src/event_socket.c src/service.c tests/unit/test_event_socket.c -- -D_GNU_SOURCE=1 $(CPPFLAGS) -std=c11
 	cppcheck --enable=warning,style,performance,portability --error-exitcode=1 --std=c11 --suppress=missingIncludeSystem -D_GNU_SOURCE=1 $(CPPFLAGS) src/event_socket.c src/service.c tests/unit/test_event_socket.c
 check: check-protocol format-check lint test patch-apply

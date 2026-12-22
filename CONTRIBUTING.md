@@ -23,3 +23,8 @@ registry, C codec, valid/invalid vectors and compatibility updates together. Upd
 protocol.lock.json only after that review; never assign private conflicting fields.
 Record ABI, acceptance, security or privilege decisions in docs/adr. Do not claim
 coverage or production support for untested behavior.
+
+In a Git checkout, `make lint` and `make check` use the sibling protocol
+checkout's `tools/check-content.py` to validate tracked Python scripts,
+JSON, local Markdown links and heading anchors, and fenced shell syntax.
+This uses Python 3 and the POSIX shell without executing the examples.
