@@ -1,12 +1,14 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
 #include "service.h"
 #include "event_socket.h"
+#include <dirent.h>
 #include <endian.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <inttypes.h>
 #include <poll.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <sys/file.h>
 #include <sys/socket.h>
@@ -173,7 +175,146 @@ static bool negotiate(observer_event_socket *state, const char *agent) {
     return state->ready;
 }
 
-int observer_forward(const char *directory, const char *agent) {
+enum { WAL_LIMIT = 4096, RECORD_MAX = 1024 };
+typedef struct {
+    uint64_t ids[WAL_LIMIT];
+    size_t count, head;
+    uint64_t dropped;
+    time_t retry;
+} backlog;
+
+static int compare_id(const void *a, const void *b) {
+    uint64_t x = *(const uint64_t *)a, y = *(const uint64_t *)b;
+    return (x > y) - (x < y);
+}
+
+static bool recover(int dir, backlog *pending, uint64_t last) {
+    int fd = openat(dir, ".", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    if (fd < 0)
+        return false;
+    DIR *stream = fdopendir(fd);
+    if (!stream) {
+        close(fd);
+        return false;
+    }
+    bool ok;
+    for (;;) {
+        errno = 0;
+        const struct dirent *entry = readdir(stream);
+        if (!entry) {
+            ok = errno == 0;
+            break;
+        }
+        const char *name = entry->d_name;
+        if (strncmp(name, "wal-", 4) != 0)
+            continue;
+        if (pending->count >= WAL_LIMIT || strlen(name) != 24 ||
+            strspn(name + 4, "0123456789") != 20) {
+            ok = false;
+            break;
+        }
+        uint64_t id = strtoull(name + 4, NULL, 10);
+        if (errno || !id || id > last) {
+            ok = false;
+            break;
+        }
+        pending->ids[pending->count++] = id;
+    }
+    closedir(stream);
+    qsort(pending->ids, pending->count, sizeof(uint64_t), compare_id);
+    return ok;
+}
+
+static bool persist(int dir, backlog *pending, const exob_frame *frame) {
+    uint8_t bytes[RECORD_MAX];
+    size_t n = 0;
+    if (exob_encode(frame, bytes, sizeof(bytes), &n) != EXOB_ERROR_OK)
+        return false;
+    char path[32];
+    (void)snprintf(path, sizeof(path), "wal-%020" PRIu64, frame->sequence);
+    int fd = openat(dir, "wal.new", O_WRONLY | O_EXCL | O_CREAT | O_NOFOLLOW | O_CLOEXEC, 0600);
+    if (fd < 0)
+        return false;
+    bool ok = write(fd, bytes, n) == (ssize_t)n && fsync(fd) == 0;
+    if (close(fd) != 0 || !ok || renameat(dir, "wal.new", dir, path) < 0 || fsync(dir) < 0)
+        return false;
+    pending->ids[(pending->head + pending->count) % WAL_LIMIT] = frame->sequence;
+    ++pending->count;
+    return true;
+}
+
+static bool acknowledged(int peer, const char *server, uint64_t seq) {
+    uint8_t buf[512];
+    ssize_t n =
+        observer_readable(peer, 1000) ? recv(peer, buf, sizeof(buf), MSG_TRUNC | MSG_DONTWAIT) : -1;
+    exob_frame ack;
+    if (n <= 0 || (size_t)n > sizeof(buf) || exob_decode(buf, (size_t)n, &ack) != EXOB_ERROR_OK ||
+        ack.type != EXOB_MSG_EVENT_ACK || ack.version.minor != EXOB_MINOR)
+        return false;
+    const exob_field *name = observer_field(&ack, EXOB_FIELD_SERVER_ID);
+    const exob_field *number = observer_field(&ack, EXOB_FIELD_ACK_SEQUENCE);
+    uint64_t expected = htobe64(seq);
+    return name && number && name->length == strlen(server) &&
+           !memcmp(name->value, server, name->length) && !memcmp(number->value, &expected, 8);
+}
+
+static bool replay_one(int dir, backlog *pending, const char *server, observer_event_socket *state,
+                       const char *agent) {
+    uint64_t seq = pending->ids[pending->head];
+    char path[32];
+    (void)snprintf(path, sizeof(path), "wal-%020" PRIu64, seq);
+    int fd = openat(dir, path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK);
+    if (fd < 0)
+        return false;
+    uint8_t buf[RECORD_MAX + 1];
+    struct stat st;
+    ssize_t n = read(fd, buf, sizeof(buf));
+    bool ok = n > 0 && (size_t)n <= RECORD_MAX && fstat(fd, &st) == 0 && S_ISREG(st.st_mode) &&
+              st.st_uid == geteuid() && !(st.st_mode & 0077u) && st.st_size == n;
+    close(fd);
+    exob_frame frame;
+    if (!ok || exob_decode(buf, (size_t)n, &frame) != EXOB_ERROR_OK ||
+        frame.version.minor != EXOB_MINOR || frame.sequence != seq ||
+        (frame.type != EXOB_MSG_NATIVE_EVENT && frame.type != EXOB_MSG_MESSAGE_ACCEPTED))
+        return false;
+    const exob_field *name = observer_field(&frame, EXOB_FIELD_SERVER_ID);
+    if (!name || name->length != strlen(server) || memcmp(name->value, server, name->length) != 0)
+        return false;
+    uint64_t need = EXOB_CAP_EVENTS | EXOB_CAP_DURABLE_EVENTS;
+    if (frame.type == EXOB_MSG_NATIVE_EVENT)
+        need |= EXOB_CAP_NATIVE_EVENTS;
+    if (observer_field(&frame, EXOB_FIELD_TRACKING_ID))
+        need |= EXOB_CAP_TRACKING;
+    if (observer_field(&frame, EXOB_FIELD_DETAILS))
+        need |= EXOB_CAP_EVENT_DETAILS;
+    if (!negotiate(state, agent) || (state->negotiated & need) != need ||
+        !observer_send(state->fd, &frame) || !acknowledged(state->fd, server, seq)) {
+        observer_socket_close(state);
+        pending->retry = time(NULL) + 1;
+        return true;
+    }
+    if (unlinkat(dir, path, 0) < 0 || fsync(dir) < 0)
+        return false;
+    pending->head = (pending->head + 1) % WAL_LIMIT;
+    --pending->count;
+    return true;
+}
+
+static void report_backlog(int dir, const backlog *pending) {
+    char status[96];
+    int n = snprintf(status, sizeof(status), "%zu %" PRIu64 " %lld\n", pending->count,
+                     pending->dropped, (long long)time(NULL));
+    int fd = openat(dir, "events.tmp",
+                    O_WRONLY | O_CREAT | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK | O_EXCL, 0600);
+    if (fd < 0)
+        return;
+    bool ok = n > 0 && write(fd, status, (size_t)n) == n;
+    close(fd);
+    if (ok)
+        (void)renameat(dir, "events.tmp", dir, "events.status");
+}
+
+int observer_forward(const char *directory, const char *agent, bool durable) {
     int dir = observer_directory(directory);
     uint64_t seq;
     if (dir < 0 || flock(dir, LOCK_EX | LOCK_NB) < 0 || !read_counter(dir, &seq))
@@ -190,12 +331,29 @@ int observer_forward(const char *directory, const char *agent) {
     if (strspn(server, "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._:@+-") !=
         (size_t)len - 1)
         return 1;
+    backlog pending = {0};
+    if (!recover(dir, &pending, seq) || (!durable && pending.count))
+        return 1;
+    (void)unlinkat(dir, "events.tmp", 0);
     int listener = observer_listener(dir, directory, "submit.sock");
     if (listener < 0)
         return 1;
     observer_event_socket state = OBSERVER_EVENT_SOCKET_INIT;
     state.offered = EXOB_CAP_EVENTS | EXOB_CAP_NATIVE_EVENTS | EXOB_CAP_TRACKING;
+    if (durable)
+        state.offered |= EXOB_CAP_DURABLE_EVENTS;
+    time_t last_report = 0;
     for (;;) {
+        time_t now = time(NULL);
+        if (now != last_report) {
+            report_backlog(dir, &pending);
+            last_report = now;
+        }
+        if (pending.count && now >= pending.retry &&
+            !replay_one(dir, &pending, server, &state, agent))
+            return 1;
+        if (!observer_readable(listener, pending.count && now >= pending.retry ? 0 : 500))
+            continue;
         int peer = observer_accept(listener);
         if (peer < 0)
             continue;
@@ -219,9 +377,12 @@ int observer_forward(const char *directory, const char *agent) {
         uint64_t required = EXOB_CAP_EVENTS;
         if (!accepted)
             required |= EXOB_CAP_NATIVE_EVENTS;
-        if ((accepted && !id) || !negotiate(&state, agent) ||
-            (state.negotiated & required) != required)
+        if ((accepted && !id) || pending.count == WAL_LIMIT ||
+            (!durable &&
+             (!negotiate(&state, agent) || (state.negotiated & required) != required))) {
+            ++pending.dropped;
             continue;
+        }
         if (seq == UINT64_MAX || !reserve(dir, seq + 1))
             return 1;
         ++seq;
@@ -232,7 +393,7 @@ int observer_forward(const char *directory, const char *agent) {
                           .sequence = seq};
         out.fields[out.field_count++] = text_field(EXOB_FIELD_SERVER_ID, server);
         const exob_field *tracking = observer_field(&in, EXOB_FIELD_TRACKING_ID);
-        if (accepted && tracking && (state.negotiated & EXOB_CAP_TRACKING))
+        if (accepted && tracking && (durable || (state.negotiated & EXOB_CAP_TRACKING)))
             out.fields[out.field_count++] = *tracking;
         if (id)
             out.fields[out.field_count++] = *id;
@@ -240,7 +401,12 @@ int observer_forward(const char *directory, const char *agent) {
         out.fields[out.field_count++] = *stamp;
         if (!accepted)
             out.fields[out.field_count++] = *name;
-        if (!observer_send(state.fd, &out))
+        if (durable) {
+            if (!persist(dir, &pending, &out))
+                return 1;
+        } else if (!observer_send(state.fd, &out)) {
+            ++pending.dropped;
             observer_socket_close(&state);
+        }
     }
 }

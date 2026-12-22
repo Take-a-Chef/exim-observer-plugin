@@ -1,0 +1,8 @@
+--- a/src/readconf.c
++++ b/src/readconf.c
+@@ -247,4 +247,5 @@
+   { "observer_queues",         opt_misc_module, {US"observer"} },
+   { "observer_tracking",       opt_misc_module, {US"observer"} },
++  { "observer_wal",            opt_misc_module, {US"observer"} },
+ #ifndef DISABLE_TLS
+   { "openssl_options",          opt_stringptr,   {&openssl_options} },

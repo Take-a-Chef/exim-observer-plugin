@@ -21,3 +21,9 @@ failure or exhaustion. The agent may receive gaps. There is no replay buffer,
 delivery guarantee or acknowledgement of individual events. A second worker
 cannot allocate from the same directory. Never share an ID across directories,
 restore old counter values or reuse an identity after losing state.
+
+Patch 0014 adds optional observer_wal. This supersedes best effort after local
+publication for peers with negotiated durable acknowledgements. See
+[limits and recovery](../protocol.md#optional-write-ahead-log). Worker state
+is private to one producer. Retention of acknowledged identities must outlast
+the interval during which the worker can replay them.

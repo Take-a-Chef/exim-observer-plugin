@@ -5,6 +5,7 @@ Software version and wire-protocol version are independent. All work is experime
 ## Unreleased
 
 ### Added
+- Persist up to 4096 pending events and replay until an authenticated durable ACK.
 - Query live SMTP concurrency and daemon queue runners through the local notifier.
 - Sample default queue statistics and spool capacity in one pass.
 

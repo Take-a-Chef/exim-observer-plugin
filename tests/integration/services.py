@@ -136,3 +136,50 @@ def check_events(exim, out, config, session):
             exim(["-bObserverEvents"], expect_success=False)
         finally:
             cfg.write_text(config)
+
+
+def check_wal(exim, out, config):
+    with tempfile.TemporaryDirectory() as tmp, socket.socket(socket.AF_UNIX, socket.SOCK_SEQPACKET) as agent:
+        root = Path(tmp)
+        (root / "server_id").write_text("mx-test\n")
+        counter = root / "sequence"
+        counter.write_text("0\n")
+        counter.chmod(0o600)
+        cfg = out / "exim.conf"
+        path = str(root / "agent.sock")
+        cfg.write_text(f"observer_wal = true\nobserver_directory = {root}\n" + config.replace(str(out / "missing.sock"), path))
+        local = root / "submit.sock"
+        record = root / "wal-00000000000000000001"
+        try:
+            with worker(out, "Events", local):
+                with socket.socket(socket.AF_UNIX, socket.SOCK_SEQPACKET) as client:
+                    client.connect(str(local))
+                    client.sendall(packet(R.MSG_LOCAL_OBSERVATION, {
+                        R.FIELD_TIMESTAMP:number(42), R.FIELD_NATIVE_NAME:b"dns:fail"}))
+                for _ in range(150):
+                    if record.is_file():
+                        break
+                    time.sleep(0.01)
+                original = record.read_bytes()
+                assert int(counter.read_text()) == 1
+            agent.bind(path)
+            agent.listen(2)
+            agent.settimeout(4)
+            for ack in (2,1):
+                with worker(out,"Events",local), agent.accept()[0] as peer:
+                    peer.settimeout(4)
+                    offer = receive(peer)[2][R.FIELD_CAPABILITIES]
+                    assert int.from_bytes(offer,"big") & R.CAP_DURABLE_EVENTS
+                    peer.sendall(packet(R.MSG_HELLO_ACK,{R.FIELD_SELECTED_VERSION:VERSION,R.FIELD_CAPABILITIES:offer}))
+                    assert peer.recv(1024)==original
+                    peer.sendall(packet(R.MSG_EVENT_ACK,{R.FIELD_SERVER_ID:b"mx-test",R.FIELD_ACK_SEQUENCE:number(ack)}))
+                    if ack==2:
+                        assert peer.recv(1)==b"" and record.exists()
+                    else:
+                        for _ in range(150):
+                            if not record.exists():
+                                break
+                            time.sleep(0.01)
+                        assert not record.exists()
+        finally:
+            cfg.write_text(config)

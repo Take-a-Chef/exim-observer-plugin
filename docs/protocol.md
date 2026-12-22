@@ -80,3 +80,22 @@ MESSAGE_ENVELOPE requires inspection. Its statuses reflect the original
 recipient list and completed tree. An outstanding journal returns busy.
 Enable observer_envelope_changes together with observer_mutations for move,
 add-recipient, edit-sender or bounce. Bounce also requires unprivileged delivery.
+
+## Optional write-ahead log
+
+Enable observer_wal on the event worker only after the agent supports
+DURABLE_EVENTS and persistent event storage. The default continues to use
+best-effort sessions. WAL mode reserves a sequence and syncs each canonical
+record under the service directory before forwarding. It sends one at a time
+and removes it only after a matching server and sequence acknowledgement.
+Reconnection replays the original bytes. Restart scans pending records in
+sequence order. Never delete or reset the identity, counter or pending files.
+A damaged record or identity mismatch stops delivery. Inspect any interrupted
+wal.new or sequence.new write with the service stopped before recovery.
+
+The worker retains up to 4096 records of at most 1024 bytes each. At capacity
+it drops new observations. events.status reports pending, worker drops and
+sample time in seconds. Drops reset at worker restart. Socket loss before the
+worker receives a record is outside this count. Monitor both queue capacity
+and free inodes. SMTP callbacks remain nonblocking. Timeouts, crashes before
+publication and disk faults can still leave sequence gaps.

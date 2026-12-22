@@ -7,7 +7,7 @@ import re
 import shutil
 import subprocess
 from pathlib import Path
-from services import check_events
+from services import check_events, check_wal
 from control import check_control, check_mutations, check_extended
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -216,6 +216,7 @@ def main():
         (out / "exim.conf").write_text(config)
     check_config_syntax(exim, out, config)
     check_events(exim, out, config, SESSION)
+    check_wal(exim, out, config)
     check_control(exim, out, config, SESSION)
     check_mutations(exim, out, config, SESSION)
     check_extended(exim, out, config, SESSION)
