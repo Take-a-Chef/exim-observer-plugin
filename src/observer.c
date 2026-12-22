@@ -79,6 +79,50 @@ static const char *module_status(const uschar *module, const char *name) {
     return "unknown";
 }
 
+#if defined(SHA_OPENSSL) || defined(SHA_GNUTLS)
+/* Correlation is advisory. Never expand, copy or replace a supplied header. */
+static void append_message_digest(char *buf, size_t cap) {
+    static const char prefix[] = " mid_sha256=";
+    size_t used = strlen(buf);
+    if (!used || used + sizeof(prefix) + 64 > cap)
+        return;
+    for (const header_line *h = header_list; h; h = h->next) {
+        if (h->type != htype_id || h->slen < 1 || h->slen > 1024 || !h->text)
+            continue;
+        const uschar *start = memchr(h->text, '<', (size_t)h->slen);
+        const uschar *end = h->text + h->slen;
+        if (!start)
+            return;
+        const uschar *id = ++start;
+        while (start < end && *start != '>') {
+            if (*start <= 32 || *start >= 127 || *start == '<')
+                return;
+            start++;
+        }
+        size_t len = (size_t)(start - id);
+        if (start == end || !memchr(id, '@', len))
+            return;
+        unsigned char digest[32];
+#ifdef SHA_OPENSSL
+        if (!SHA256(id, len, digest))
+            return;
+#else
+        if (gnutls_hash_fast(GNUTLS_DIG_SHA256, id, len, digest) != 0)
+            return;
+#endif
+        static const char hex[] = "0123456789abcdef";
+        memcpy(buf + used, prefix, sizeof(prefix) - 1);
+        used += sizeof(prefix) - 1;
+        for (size_t i = 0; i < sizeof(digest); ++i) {
+            buf[used++] = hex[digest[i] >> 4];
+            buf[used++] = hex[digest[i] & 15u];
+        }
+        buf[used] = 0;
+        return;
+    }
+}
+#endif
+
 static void describe(char *buf, size_t cap, const char *event, const uschar *data) {
     const address_item *addr = observer_delivery_address;
     int n = 0;
@@ -430,6 +474,11 @@ static void observer_native_event(const uschar *event, const uschar *data) {
                                : (strncmp((const char *)event, "msg:", 4) == 0 ? message_id : NULL);
         char details[321] = {0};
         describe(details, sizeof(details), (const char *)event, data);
+#if defined(SHA_OPENSSL) || defined(SHA_GNUTLS)
+        if (observer_wal && observer_audit && observer_audit_envelope &&
+            !strcmp((const char *)event, "msg:accepted"))
+            append_message_digest(details, sizeof(details));
+#endif
         audit_capture((const char *)event, (const char *)id, data, details);
     } else
         observer_socket_step(&events, (const char *)observer_events_socket);

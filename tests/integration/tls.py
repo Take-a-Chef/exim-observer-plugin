@@ -1,5 +1,6 @@
 """Exercise both Exim TLS backends with a private loopback SMTP client."""
 
+import hashlib
 import os
 import socket
 import ssl
@@ -8,7 +9,7 @@ import sys
 import tempfile
 
 from services import receive, R
-from minimal import ROOT, integration_config, prepare_spool
+from minimal import SESSION, ROOT, integration_config, prepare_spool
 
 
 def reply(peer, code):
@@ -43,12 +44,26 @@ def main():
                         "-days", "1", "-keyout", key, "-out", cert], check=True,
                        stderr=subprocess.DEVNULL)
         (out / "exim.conf").write_text(f"""observer_directory = {tmp}
+observer_wal = true
+observer_audit = true
+observer_audit_envelope = true
 tls_advertise_hosts = *
 tls_certificate = {cert}
 tls_privatekey = {key}
 tls_verify_certificates = {cert}
 tls_verify_hosts = *
 """ + integration_config(out))
+        session = SESSION.replace("Subject:", "Message-ID: <correlate@example.test>\r\nSubject:")
+        subprocess.run([out / "exim", "-bs", "-odq"], input=session.encode(),
+                       stdout=subprocess.PIPE, stderr=log, check=True)
+        while True:
+            with capture.accept()[0] as event:
+                _, _, fields = receive(event)
+                if fields[R.FIELD_NATIVE_NAME] == b"msg:accepted":
+                    expected = hashlib.sha256(b"correlate@example.test").hexdigest().encode()
+                    assert b"mid_sha256=" + expected in fields[R.FIELD_DETAILS], fields
+                    assert b"correlate@" not in b"".join(fields.values())
+                    break
         ctx = ssl.create_default_context(cafile=cert)
         ctx.load_cert_chain(cert, key)
         with socket.socket() as listener:
