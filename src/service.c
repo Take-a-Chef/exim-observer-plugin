@@ -99,12 +99,12 @@ static exob_field text_field(uint16_t tag, const char *value) {
     return (exob_field){tag, (uint16_t)strlen(value), (const uint8_t *)value};
 }
 
-static void submit(const char *path, uid_t uid, const char *name, const char *id,
-                   const char *tracking, const char *details) {
+static bool submit(const char *path, uid_t uid, const char *name, const char *id,
+                   const char *tracking, const char *details, const char *audit) {
     struct sockaddr_un addr = {0};
     struct timespec now;
     if (!address_for(&addr, path, "submit.sock") || clock_gettime(CLOCK_REALTIME, &now) < 0)
-        return;
+        return false;
     uint64_t stamp =
         htobe64((uint64_t)now.tv_sec * UINT64_C(1000000) + (uint64_t)now.tv_nsec / 1000u);
     exob_frame f = {.version = {EXOB_MAJOR, EXOB_MINOR}, .type = EXOB_MSG_LOCAL_OBSERVATION};
@@ -116,23 +116,28 @@ static void submit(const char *path, uid_t uid, const char *name, const char *id
     f.fields[f.field_count++] = text_field(EXOB_FIELD_NATIVE_NAME, name);
     if (details && *details)
         f.fields[f.field_count++] = text_field(EXOB_FIELD_DETAILS, details);
-    uint8_t wire[512];
+    if (audit && *audit)
+        f.fields[f.field_count++] = text_field(EXOB_FIELD_AUDIT, audit);
+    uint8_t wire[5120];
     size_t n = 0;
     if (exob_encode(&f, wire, sizeof(wire), &n) != EXOB_ERROR_OK)
-        return;
+        return false;
     int fd = socket(AF_UNIX, SOCK_SEQPACKET | SOCK_NONBLOCK | SOCK_CLOEXEC, 0);
     if (fd < 0)
-        return;
-    if (connect(fd, (struct sockaddr *)&addr, sizeof(addr)) == 0 && observer_peer_matches(fd, uid))
-        (void)send(fd, wire, n, MSG_DONTWAIT | MSG_NOSIGNAL);
+        return false;
+    bool sent = connect(fd, (struct sockaddr *)&addr, sizeof(addr)) == 0 &&
+                observer_peer_matches(fd, uid) &&
+                send(fd, wire, n, MSG_DONTWAIT | MSG_NOSIGNAL) == (ssize_t)n;
     close(fd);
+    return sent;
 }
 
-void observer_submit(const char *path, uid_t uid, const char *name, const char *id,
-                     const char *tracking, const char *details) {
+bool observer_submit(const char *path, uid_t uid, const char *name, const char *id,
+                     const char *tracking, const char *details, const char *audit) {
     int saved = errno;
-    submit(path, uid, name, id, tracking, details);
+    bool sent = submit(path, uid, name, id, tracking, details, audit);
     errno = saved;
+    return sent;
 }
 
 static bool read_counter(int dir, uint64_t *seq) {
@@ -182,7 +187,7 @@ static bool negotiate(observer_event_socket *state, const char *agent) {
     return state->ready;
 }
 
-enum { WAL_LIMIT = 4096, RECORD_MAX = 1024 };
+enum { WAL_LIMIT = 16384, RECORD_MAX = 6144 };
 typedef struct {
     uint64_t ids[WAL_LIMIT];
     size_t count, head;
@@ -294,6 +299,8 @@ static bool replay_one(int dir, backlog *pending, const char *server, observer_e
         need |= EXOB_CAP_TRACKING;
     if (observer_field(&frame, EXOB_FIELD_DETAILS))
         need |= EXOB_CAP_EVENT_DETAILS;
+    if (observer_field(&frame, EXOB_FIELD_AUDIT))
+        need |= EXOB_CAP_AUDIT_EVENTS;
     if (!negotiate(state, agent) || (state->negotiated & need) != need ||
         !observer_send(state->fd, &frame) || !acknowledged(state->fd, server, seq)) {
         observer_socket_close(state);
@@ -349,7 +356,7 @@ int observer_forward(const char *directory, const char *agent, bool durable) {
     state.offered =
         EXOB_CAP_EVENTS | EXOB_CAP_NATIVE_EVENTS | EXOB_CAP_TRACKING | EXOB_CAP_EVENT_DETAILS;
     if (durable)
-        state.offered |= EXOB_CAP_DURABLE_EVENTS;
+        state.offered |= EXOB_CAP_DURABLE_EVENTS | EXOB_CAP_AUDIT_EVENTS;
     time_t last_report = 0;
     for (;;) {
         time_t now = time(NULL);
@@ -365,7 +372,7 @@ int observer_forward(const char *directory, const char *agent, bool durable) {
         int peer = accept_peer(listener, true);
         if (peer < 0)
             continue;
-        uint8_t buf[512];
+        uint8_t buf[5120];
         ssize_t n = observer_readable(peer, 250)
                         ? recv(peer, buf, sizeof(buf), MSG_TRUNC | MSG_DONTWAIT)
                         : -1;
@@ -385,7 +392,8 @@ int observer_forward(const char *directory, const char *agent, bool durable) {
         uint64_t required = EXOB_CAP_EVENTS;
         if (!accepted)
             required |= EXOB_CAP_NATIVE_EVENTS;
-        if ((accepted && !id) || pending.count == WAL_LIMIT ||
+        const exob_field *audit = observer_field(&in, EXOB_FIELD_AUDIT);
+        if ((audit && !durable) || (accepted && !id) || pending.count == WAL_LIMIT ||
             (!durable &&
              (!negotiate(&state, agent) || (state.negotiated & required) != required))) {
             ++pending.dropped;
@@ -412,6 +420,8 @@ int observer_forward(const char *directory, const char *agent, bool durable) {
         const exob_field *details = observer_field(&in, EXOB_FIELD_DETAILS);
         if (details && (durable || (state.negotiated & EXOB_CAP_EVENT_DETAILS)))
             out.fields[out.field_count++] = *details;
+        if (audit)
+            out.fields[out.field_count++] = *audit;
         if (durable) {
             if (!persist(dir, &pending, &out))
                 return 1;

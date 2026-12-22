@@ -141,7 +141,7 @@ static void observer_native_event(const uschar *event, const uschar *data) {
         describe(details, sizeof(details), (const char *)event, data);
         observer_submit(
             (const char *)observer_directory_path, exim_uid, (const char *)event, (const char *)id,
-            strcmp((const char *)event, "msg:accepted") == 0 ? tracking_id : NULL, details);
+            strcmp((const char *)event, "msg:accepted") == 0 ? tracking_id : NULL, details, NULL);
     } else
         observer_socket_step(&events, (const char *)observer_events_socket);
     OBSERVER_DEBUG debug_printf("Observer: native event %s\n", event);
