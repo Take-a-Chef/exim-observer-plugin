@@ -105,3 +105,14 @@ sample time in seconds. Drops reset at worker restart. Socket loss before the
 worker receives a record is outside this count. Monitor both queue capacity
 and free inodes. SMTP callbacks remain nonblocking. Timeouts, crashes before
 publication and disk faults can still leave sequence gaps.
+
+## Pending recipient snapshots
+
+QUEUE_PENDING is a separate read-only capability, enabled only when the
+control service, WAL, private audit, envelope audit and queue audit are all
+enabled. It returns reception time, sender, pending original recipients,
+frozen status and body size for one message on the selected queue. The
+agent paginates IDs and requests each envelope separately. A journal or
+a concurrent delivery can make an item temporarily unavailable. This
+command requires neither general inspection nor mutation permission.
+Only enable this combination for a private, same-UID consumer.

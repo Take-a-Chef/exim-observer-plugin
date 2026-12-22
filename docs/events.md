@@ -71,3 +71,14 @@ Only submit.sock accepts privileged delivery processes in addition to the
 service UID. The agent and control sockets retain their same-UID checks.
 Monitor worker drops, pending acknowledgements and "Observer audit submission
 failed" in the local log. An unavailable submission socket cannot block SMTP.
+
+The producer tags causes inferred from error text with `hint_`. Treat
+these as tentative. Native errno values and SMTP status codes supply
+separate evidence. Free-form server responses stay out of the audit.
+
+OpenSSL and GnuTLS builds can attach a SHA-256 digest of the Message-ID
+to accepted events when WAL, audit and envelope capture are enabled.
+The digest allows a private lookup across producer logs without changing
+the message or enabling observer_tracking. It is linkable private data.
+A match can be ambiguous. A missing or rewritten ID can prevent a match.
+The observer does not add a digest to the mail itself.
