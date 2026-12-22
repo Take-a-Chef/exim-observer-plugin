@@ -24,8 +24,8 @@ warnings, not a claimed complete Exim static-analysis or sanitizer audit.
 
 Rebuild observer_miscmod.so with each version's generated headers/configuration.
 The loader uses observer_module_info and checks MISC_MODULE_MAGIC. Original misc
-ABI is MMM1 in both releases. The generic event extension uses private **OBS2**
-(0x4f425332); rebuild **all** misc modules. It is not an upstream-assigned ABI.
+ABI is MMM1 in both releases. The generic event extension uses private **OBS3**
+(0x4f425333); rebuild **all** misc modules. It is not an upstream-assigned ABI.
 
 Both releases share the following base patches. The 4.100.3 directory links to the common
 files in `patches/exim-4.100.2/`.

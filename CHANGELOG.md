@@ -6,6 +6,8 @@ Software version and wire-protocol version are independent. All work is experime
 
 ### Added
 
+- Optional tracking header before spool commit and negotiated acceptance correlation.
+
 - Observe ACL failures, deferrals, DNS failures, internal failures and peer certificates.
 
 - Send MESSAGE_ACCEPTED after successful final close of a normal spool.

@@ -108,6 +108,7 @@ def check_smtp_delivery(exim, out):
     assert "Observer: native event msg:complete" in delivery.stderr
     assert not headers[0].exists(), "message must complete normally with agent absent"
     assert (out / "mail/one").exists() and (out / "mail/two").exists()
+    assert "X-Observer-Tracking:" not in (out / "mail/one").read_text()
     # Exercise Exim's RFC 2047 header expansion during an observed delivery.
     assert "X-Expanded-Subject: observer smoke" in (out / "mail/one").read_text().splitlines()
 

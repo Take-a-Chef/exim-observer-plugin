@@ -31,3 +31,12 @@ temporary file. Never reset the sequence to repair a failed start.
 
 Use a supervisor and monitor worker exits, disk space and sequence gaps.
 A slow or missing agent can cause loss. SMTP and delivery continue normally.
+
+## Optional message correlation
+
+Set `observer_tracking = true` together with `observer_enabled` to replace
+incoming X-Observer-Tracking headers before normal spool commit. This changes
+outgoing mail even with the event worker offline. The default leaves mail
+untouched. Only MESSAGE_ACCEPTED carries the generated tracking_id and only
+with negotiated tracking. Join delivery events by server_id and exim_id.
+See [ADR 0007](adr/0007-tracking.md).

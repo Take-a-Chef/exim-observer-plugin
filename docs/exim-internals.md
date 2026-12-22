@@ -214,3 +214,5 @@ In 4.100.3, `src/store.c:1202` passes the integer `line` to a second `%s`
 when a range spans two store blocks. Exim reads that argument as a pointer
 in `src/string.c:1851`. Patch 0004 changes that conversion to `%d`.
 The regression compiles the extracted helper with format checking enabled.
+
+Patch 0009 extends OBS2 to [OBS3](adr/0007-tracking.md) for header insertion.

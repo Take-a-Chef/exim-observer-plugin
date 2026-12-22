@@ -84,21 +84,30 @@ def check_events(exim, out, config, session):
         agent.listen(2)
         agent.settimeout(4)
         cfg = out / "exim.conf"
-        cfg.write_text(f"observer_directory = {root}\n" + config.replace(str(out / "missing.sock"), path))
+        cfg.write_text(f"observer_tracking = true\nobserver_directory = {root}\n" + config.replace(str(out / "missing.sock"), path))
         try:
             seq = 0
-            for _ in range(2):
+            tokens = set()
+            for tracking in (True, False):
                 with worker(out, "Events", root / "submit.sock"):
                     assert exim(["-bObserverEvents"], expect_success=False).returncode
-                    smtp = exim(["-bs", "-odq"], session)
+                    injected = "X-Observer-Tracking: fake\r\nx-observer-tracking: forged\r\n"
+                    smtp = exim(["-bs", "-odq"], session.replace("Subject:", injected + "Subject:"))
                     mid = re.search(r"250 OK id=([A-Za-z0-9-]+)", smtp.stdout)[1]
                     exim(["-M", mid])
+                    delivered = (out / "mail/one").read_text()
+                    assert "fake" not in delivered and "forged" not in delivered
+                    token = re.findall(r"^X-Observer-Tracking: ([0-9a-f]{32})$", delivered, re.M)[-1]
+                    assert token not in tokens
+                    tokens.add(token)
                     with agent.accept()[0] as peer:
                         peer.settimeout(4)
                         kind, initial, fields = receive(peer)
                         assert (kind, initial) == (R.MSG_HELLO, 0)
                         caps = R.CAP_EVENTS | R.CAP_NATIVE_EVENTS
-                        assert fields[R.FIELD_CAPABILITIES] == number(caps)
+                        assert fields[R.FIELD_CAPABILITIES] == number(caps | R.CAP_TRACKING)
+                        if tracking:
+                            caps |= R.CAP_TRACKING
                         peer.sendall(packet(R.MSG_HELLO_ACK, {
                             R.FIELD_SELECTED_VERSION: VERSION, R.FIELD_CAPABILITIES: number(caps)
                         }))
@@ -111,6 +120,7 @@ def check_events(exim, out, config, session):
                             assert fields[R.FIELD_EVENT_ID] == f"mx-test:{seq}".encode()
                             if kind == R.MSG_MESSAGE_ACCEPTED:
                                 assert R.FIELD_NATIVE_NAME not in fields
+                                assert fields.get(R.FIELD_TRACKING_ID) == (token.encode() if tracking else None)
                                 name = b"msg:accepted"
                             else:
                                 assert kind == R.MSG_NATIVE_EVENT

@@ -92,7 +92,8 @@ static exob_field text_field(uint16_t tag, const char *value) {
     return (exob_field){tag, (uint16_t)strlen(value), (const uint8_t *)value};
 }
 
-static void submit(const char *path, uid_t uid, const char *name, const char *id) {
+static void submit(const char *path, uid_t uid, const char *name, const char *id,
+                   const char *tracking) {
     struct sockaddr_un addr = {0};
     struct timespec now;
     if (!address_for(&addr, path, "submit.sock") || clock_gettime(CLOCK_REALTIME, &now) < 0)
@@ -100,6 +101,8 @@ static void submit(const char *path, uid_t uid, const char *name, const char *id
     uint64_t stamp =
         htobe64((uint64_t)now.tv_sec * UINT64_C(1000000) + (uint64_t)now.tv_nsec / 1000u);
     exob_frame f = {.version = {EXOB_MAJOR, EXOB_MINOR}, .type = EXOB_MSG_LOCAL_OBSERVATION};
+    if (tracking && *tracking)
+        f.fields[f.field_count++] = text_field(EXOB_FIELD_TRACKING_ID, tracking);
     if (id && *id)
         f.fields[f.field_count++] = text_field(EXOB_FIELD_EXIM_ID, id);
     f.fields[f.field_count++] = (exob_field){EXOB_FIELD_TIMESTAMP, 8, (const uint8_t *)&stamp};
@@ -116,9 +119,10 @@ static void submit(const char *path, uid_t uid, const char *name, const char *id
     close(fd);
 }
 
-void observer_submit(const char *path, uid_t uid, const char *name, const char *id) {
+void observer_submit(const char *path, uid_t uid, const char *name, const char *id,
+                     const char *tracking) {
     int saved = errno;
-    submit(path, uid, name, id);
+    submit(path, uid, name, id, tracking);
     errno = saved;
 }
 
@@ -190,7 +194,7 @@ int observer_forward(const char *directory, const char *agent) {
     if (listener < 0)
         return 1;
     observer_event_socket state = OBSERVER_EVENT_SOCKET_INIT;
-    state.offered = EXOB_CAP_EVENTS | EXOB_CAP_NATIVE_EVENTS;
+    state.offered = EXOB_CAP_EVENTS | EXOB_CAP_NATIVE_EVENTS | EXOB_CAP_TRACKING;
     for (;;) {
         int peer = observer_accept(listener);
         if (peer < 0)
@@ -227,6 +231,9 @@ int observer_forward(const char *directory, const char *agent) {
                           .type = accepted ? EXOB_MSG_MESSAGE_ACCEPTED : EXOB_MSG_NATIVE_EVENT,
                           .sequence = seq};
         out.fields[out.field_count++] = text_field(EXOB_FIELD_SERVER_ID, server);
+        const exob_field *tracking = observer_field(&in, EXOB_FIELD_TRACKING_ID);
+        if (accepted && tracking && (state.negotiated & EXOB_CAP_TRACKING))
+            out.fields[out.field_count++] = *tracking;
         if (id)
             out.fields[out.field_count++] = *id;
         out.fields[out.field_count++] = text_field(EXOB_FIELD_EVENT_ID, key);

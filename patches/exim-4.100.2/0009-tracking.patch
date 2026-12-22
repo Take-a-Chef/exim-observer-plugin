@@ -1,0 +1,35 @@
+--- a/src/readconf.c
++++ b/src/readconf.c
+@@ -241,4 +241,5 @@
+   { "observer_enabled",        opt_misc_module, {US"observer"} },
+   { "observer_events_socket",  opt_misc_module, {US"observer"} },
++  { "observer_tracking",       opt_misc_module, {US"observer"} },
+ #ifndef DISABLE_TLS
+   { "openssl_options",          opt_stringptr,   {&openssl_options} },
+--- a/src/structs.h
++++ b/src/structs.h
+@@ -1050,7 +1050,8 @@
+   void		(*event)(const uschar *, const uschar *);
+   int		(*service)(const uschar *);
++  void		(*before_spool)(void);
+ } misc_module_info;
+ 
+-#define MISC_MODULE_MAGIC	0x4f425332	/* OBS2: local event-hook ABI; rebuild all misc modules */
++#define MISC_MODULE_MAGIC	0x4f425333	/* OBS3: local event-hook ABI; rebuild all misc modules */
+ 
+ 
+--- a/src/receive.c
++++ b/src/receive.c
+@@ -4195,4 +4195,12 @@
+ file fails, we have failed to accept this message. */
+ 
++if (!host_checking && !blackholed_by)
++  {
++  int saved_errno = errno;
++  const misc_module_info * mi = misc_mod_findonly(US"observer");
++  if (mi && mi->before_spool) (mi->before_spool)();
++  errno = saved_errno;
++  }
++
+ if (host_checking || blackholed_by)
+   {
