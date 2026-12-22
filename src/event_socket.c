@@ -123,14 +123,18 @@ static void handshake_step(observer_event_socket *state, const char *path) {
         state->protocol_errors = 0;
     }
     if (state->ready) {
-        /* Observe disconnects without consuming future application packets.
-         * Reconnect on the next callback, keeping work bounded per invocation. */
-        struct pollfd peer = {.fd = state->fd, .events = POLLRDHUP};
+        /* This connection is send-only after negotiation. A second ACK
+         * cannot start another session on the same socket. */
+        struct pollfd peer = {.fd = state->fd, .events = POLLIN | POLLRDHUP};
         const int result = poll(&peer, 1, 0);
         if ((result < 0 && errno != EINTR) ||
             (result > 0 &&
              ((unsigned)peer.revents & (unsigned)(POLLHUP | POLLRDHUP | POLLERR | POLLNVAL)) != 0))
             unavailable(state);
+        else if (result > 0 && ((unsigned)peer.revents & (unsigned)POLLIN) != 0) {
+            ++state->protocol_errors;
+            observer_socket_close(state);
+        }
         return;
     }
     if (!observer_socket_path_valid(path)) {

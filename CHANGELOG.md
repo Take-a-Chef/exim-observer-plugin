@@ -34,6 +34,8 @@ Software version and wire-protocol version are independent. All work is experime
 
 ### Fixed
 
+- Reject duplicate acknowledgements on a negotiated event socket and reconnect.
+
 - Exim 4.100.3 prints the line number as an integer in the store range diagnostic.
 - In both builds the logging helper returns its buffer when TLS is
   disabled. The parser rejects duplicate singleton options and accepts repeatable ones.

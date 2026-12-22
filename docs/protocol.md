@@ -8,10 +8,9 @@ zero. Frames are bounded by the protocol maximum before decoding. Unknown option
 fields follow the shared codec's compatibility rules. Unexpected ACK capabilities,
 version, type or malformed payload close the connection without affecting mail.
 
-After the initial ACK, `handshake_step()` polls only for disconnection.
-A duplicate HELLO_ACK remains queued and the session stays ready. Draft 0.1
-classifies a second handshake as INVALID_REQUEST. Handling unexpected inbound
-frames after negotiation remains open.
+After the initial ACK the event connection is send-only. Unexpected inbound
+data, including a duplicate HELLO_ACK, invalidates the session. A later callback
+can reconnect. The zero-timeout poll also detects transport shutdown.
 
 ## Contracts needed before application events and control
 
