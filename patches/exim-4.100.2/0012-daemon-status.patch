@@ -1,0 +1,49 @@
+--- a/src/macros.h
++++ b/src/macros.h
+@@ -1176,4 +1176,5 @@
+ #define NOTIFY_MSG_QRUN		1	/* 2stage qrun fast-ramp trigger */
+ #define NOTIFY_QUEUE_SIZE_REQ	2	/* obtain current queue count */
++#define NOTIFY_OBSERVER_STATUS	4	/* local observer counters */
+ #define NOTIFY_REGEX		3	/* an RE for caching */
+ 
+--- a/src/daemon.c
++++ b/src/daemon.c
+@@ -43,4 +43,5 @@
+ static BOOL  accept_retry_select_failed;
+ 
++static time_t observer_started;
+ static int   queue_run_count = 0;	/* current runners */
+ static const uschar * daemon_process_info = NULL;
+@@ -1355,4 +1356,26 @@
+ 	{ queuerun_msg_qname = q->name; break; }
+     return;
++#endif
++
++#ifdef SCM_CREDENTIALS
++  case NOTIFY_OBSERVER_STATUS:
++    if (sz == 1 && !(msg.msg_flags & MSG_CTRUNC))
++      for (struct cmsghdr * cp = CMSG_FIRSTHDR(&msg);
++           cp; cp = CMSG_NXTHDR(&msg, cp))
++        if (cp->cmsg_level == SOL_SOCKET && cp->cmsg_type == SCM_CREDENTIALS &&
++            cp->cmsg_len >= CMSG_LEN(sizeof(struct ucred)) &&
++            ((struct ucred *)CMSG_DATA(cp))->uid == exim_uid &&
++            misc_mod_findonly(US"observer"))
++          {
++          char status[128];
++          int n = snprintf(status, sizeof(status), "%d %d %d %ld %lld",
++            smtp_accept_count, smtp_accept_max, queue_run_count,
++            (long)getpid(), (long long)observer_started);
++          if (n > 0 && n < sizeof(status))
++            (void)sendto(daemon_notifier_fd, status, n, MSG_DONTWAIT,
++              (const struct sockaddr *)&sa_un, msg.msg_namelen);
++          break;
++          }
++    break;
+ #endif
+ 
+@@ -1729,4 +1752,5 @@
+ time_t last_connection_time = (time_t)0;
+ int local_queue_run_max = 0;
++observer_started = time(NULL);
+ 
+ if (is_multiple_qrun())

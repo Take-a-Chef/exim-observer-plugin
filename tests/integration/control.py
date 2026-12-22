@@ -6,13 +6,15 @@ import re
 import socket
 import struct
 import tempfile
+import subprocess
+import time
 from pathlib import Path
 
 from services import R, VERSION, number, packet, receive, worker
 
 WRITE = (R.CAP_CONTROL_V1 | R.CAP_QUEUE_CONTROL | R.CAP_FREEZE | R.CAP_THAW |
          R.CAP_REMOVE | R.CAP_RETRY | R.CAP_FORCE_DELIVERY)
-READ = R.CAP_QUEUE_STATS | R.CAP_CONTROL_V1 | R.CAP_QUEUE_COUNT | R.CAP_QUEUE_LIST
+READ = R.CAP_DIAGNOSTICS | R.CAP_QUEUE_STATS | R.CAP_CONTROL_V1 | R.CAP_QUEUE_COUNT | R.CAP_QUEUE_LIST
 INSPECT = R.CAP_MESSAGE_HEADERS | R.CAP_MESSAGE_BODY | R.CAP_MESSAGE_LOG
 
 
@@ -55,6 +57,37 @@ def enqueue(exim, session):
     return re.search(r"250 OK id=([A-Za-z0-9-]+)", result.stdout)[1].encode()
 
 
+def check_daemon(out, path, config):
+    with socket.socket() as reserve:
+        reserve.bind(("127.0.0.1", 0))
+        endpoint = reserve.getsockname()
+    cfg = out / "exim.conf"
+    cfg.write_text(f"exim_path = {out}/exim\nlocal_interfaces = 127.0.0.1\ndaemon_smtp_ports = {endpoint[1]}\n"
+                   "smtp_accept_max = 7\n" + config.replace("accept_all:\n  accept", "accept_all:\n  deny"))
+    with subprocess.Popen([out / "exim", "-bdf"]) as proc:
+        try:
+            for _ in range(100):
+                assert proc.poll() is None
+                status = json.loads(rpc(path,"DIAGNOSTICS")[R.FIELD_DATA])
+                if status["daemon_up"]:
+                    break
+                time.sleep(0.02)
+            assert status["daemon_up"] and status["pid"] == proc.pid and status["started"], status
+            with socket.create_connection(endpoint, timeout=3) as client:
+                assert client.recv(1024).startswith(b"220")
+                status = json.loads(rpc(path,"DIAGNOSTICS")[R.FIELD_DATA])
+                assert status["smtp_active"] == 1 and status["smtp_limit"] == 7, status
+                client.sendall(b"QUIT\r\n")
+        finally:
+            proc.terminate()
+            try:
+                proc.wait(timeout=4)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                raise
+            cfg.write_text(config)
+
+
 def check_control(exim, out, config, session):
     with tempfile.TemporaryDirectory() as tmp:
         path = Path(tmp) / "control.sock"
@@ -81,6 +114,9 @@ def check_control(exim, out, config, session):
                 rpc(path, "QUEUE_LIST", limit=1, caps=R.CAP_QUEUE_LIST, error=R.ERROR_UNSUPPORTED_CAPABILITY)
                 rpc(path, "QUEUE_LIST", limit=129, error=R.ERROR_INVALID_REQUEST)
                 rpc(path, "QUEUE_LIST", limit=1, cursor=b"..", error=R.ERROR_INVALID_MESSAGE_ID)
+                status = json.loads(rpc(path,"DIAGNOSTICS")[R.FIELD_DATA])
+                assert not status["daemon_up"] and status["routers"] == ["one","two"], status
+                check_daemon(out, path, base)
                 first = rpc(path, "QUEUE_LIST", limit=1)
                 assert first[R.FIELD_CURSOR] == mid and first[R.FIELD_DATA] == mid + b"\n"
                 second = rpc(path, "QUEUE_LIST", limit=2, cursor=mid)

@@ -5,6 +5,7 @@ Software version and wire-protocol version are independent. All work is experime
 ## Unreleased
 
 ### Added
+- Query live SMTP concurrency and daemon queue runners through the local notifier.
 - Sample default queue statistics and spool capacity in one pass.
 
 - Gate freeze, thaw, retry, force and removal on explicit authorization and durable operation IDs.

@@ -239,3 +239,11 @@ and resets the store after each record. It obtains body sizes without opening
 or locking the data file. This is a point-in-time estimate. Headers counted
 during concurrent removal or unreadable records contribute to skipped.
 statvfs measures free space and available inodes on the spool filesystem.
+
+Patch 0012 adds NOTIFY_OBSERVER_STATUS to daemon_notification in daemon.c.
+Both releases answer only for the Exim UID on Linux using SCM_CREDENTIALS.
+The control child queries daemon_notifier_sockname, checks reply UID and PID
+and times out after 300 ms. An unavailable notifier reports daemon_up=false,
+which can also mean a disabled notifier. Counts belong to this daemon.
+DIAGNOSTICS includes instance names from routers, transports and auths,
+the Exim version, module ABI, TLS backend and protocol version.

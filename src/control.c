@@ -6,6 +6,7 @@
 #include <inttypes.h>
 #include <sys/file.h>
 #include <sys/statvfs.h>
+#include <sys/un.h>
 #include <sys/wait.h>
 
 enum { PAGE_LIMIT = 128, CHUNK_LIMIT = 32768 };
@@ -302,6 +303,91 @@ static uint16_t inspect_message(reply *out, uint16_t kind, const uschar *id, uin
     return EXOB_ERROR_OK;
 }
 
+static bool daemon_snapshot(int *smtp, int *maximum, int *runners, long *pid, long long *started) {
+    if (!notifier_socket || !*notifier_socket)
+        return false;
+    struct sockaddr_un addr = {.sun_family = AF_UNIX};
+    ssize_t len = daemon_notifier_sockname(&addr);
+    if (len <= 0 || (size_t)len >= sizeof(addr))
+        return false;
+    int fd = socket(AF_UNIX, SOCK_DGRAM | SOCK_CLOEXEC | SOCK_NONBLOCK, 0);
+    if (fd < 0)
+        return false;
+    int on = 1;
+    unsigned char code = NOTIFY_OBSERVER_STATUS;
+    /* Linux autobinds an abstract return address when SO_PASSCRED is enabled. */
+    bool ok = setsockopt(fd, SOL_SOCKET, SO_PASSCRED, &on, sizeof(on)) == 0 &&
+              connect(fd, (struct sockaddr *)&addr, (socklen_t)len) == 0 &&
+              send(fd, &code, 1, MSG_NOSIGNAL) == 1 && observer_readable(fd, 300);
+    char buf[128] = {0};
+    union {
+        struct cmsghdr align;
+        unsigned char data[CMSG_SPACE(sizeof(struct ucred))];
+    } cred;
+    struct iovec vec = {buf, sizeof(buf) - 1};
+    struct msghdr msg = {.msg_iov = &vec,
+                         .msg_iovlen = 1,
+                         .msg_control = cred.data,
+                         .msg_controllen = sizeof(cred.data)};
+    ok = ok && recvmsg(fd, &msg, MSG_DONTWAIT) > 0 && !(msg.msg_flags & (MSG_TRUNC | MSG_CTRUNC));
+    close(fd);
+    if (!ok)
+        return false;
+    struct cmsghdr *cp = CMSG_FIRSTHDR(&msg);
+    if (!cp || cp->cmsg_level != SOL_SOCKET || cp->cmsg_type != SCM_CREDENTIALS ||
+        cp->cmsg_len < CMSG_LEN(sizeof(struct ucred)))
+        return false;
+    struct ucred *peer = (struct ucred *)CMSG_DATA(cp);
+    return peer->uid == exim_uid &&
+           sscanf(buf, "%d %d %d %ld %lld", smtp, maximum, runners, pid, started) == 5 &&
+           *pid == peer->pid;
+}
+
+static bool driver_names(char *buf, size_t cap, const driver_instance *driver) {
+    size_t pos = 0;
+    for (; driver; driver = driver->next) {
+        const char *name = (const char *)driver->name;
+        if (strspn(name, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-.") !=
+            strlen(name))
+            return false;
+        int n = snprintf(buf + pos, cap - pos, "%s\"%s\"", pos ? "," : "", name);
+        if (n < 0 || (size_t)n >= cap - pos)
+            return false;
+        pos += (size_t)n;
+    }
+    return true;
+}
+
+static uint16_t diagnostics(reply *out) {
+    int active = 0, maximum = 0, runners = 0;
+    long pid = 0;
+    long long started = 0;
+    bool up = daemon_snapshot(&active, &maximum, &runners, &pid, &started);
+    char r[4096] = {0}, t[4096] = {0}, a[4096] = {0};
+    if (!driver_names(r, sizeof(r), routers ? &routers->drinst : NULL) ||
+        !driver_names(t, sizeof(t), transports ? &transports->drinst : NULL) ||
+        !driver_names(a, sizeof(a), auths ? &auths->drinst : NULL))
+        return EXOB_ERROR_INTERNAL_ERROR;
+#ifdef DISABLE_TLS
+    const char *tls = "disabled";
+#elif defined(USE_GNUTLS)
+    const char *tls = "gnutls";
+#else
+    const char *tls = "openssl";
+#endif
+    int n = snprintf(
+        (char *)out->bytes, sizeof(out->bytes),
+        "{\"exim\":\"%s\",\"abi\":\"OBS3\",\"protocol\":\"%u.%u\",\"tls\":\"%s\","
+        "\"daemon_up\":%s,\"pid\":%ld,\"started\":%lld,\"smtp_active\":%d,\"smtp_limit\":%d,"
+        "\"queue_runners\":%d,\"routers\":[%s],\"transports\":[%s],\"authenticators\":[%s]}",
+        version_string, EXOB_MAJOR, EXOB_MINOR, tls, up ? "true" : "false", pid, started, active,
+        maximum, runners, r, t, a);
+    if (n < 0 || (size_t)n >= sizeof(out->bytes))
+        return EXOB_ERROR_INTERNAL_ERROR;
+    add_field(out, EXOB_FIELD_DATA, out->bytes, (size_t)n);
+    return EXOB_ERROR_OK;
+}
+
 static bool perform_action(uint16_t kind, const uschar *id) {
     switch (kind) {
     case EXOB_MSG_MESSAGE_FREEZE:
@@ -387,6 +473,8 @@ static const struct {
     uint16_t request, response;
     uint64_t gate;
 } commands[] = {
+    {EXOB_MSG_DIAGNOSTICS, EXOB_MSG_DIAGNOSTICS_RESPONSE,
+     EXOB_CAP_CONTROL_V1 | EXOB_CAP_DIAGNOSTICS},
     {EXOB_MSG_QUEUE_STATS, EXOB_MSG_QUEUE_STATS_RESPONSE,
      EXOB_CAP_CONTROL_V1 | EXOB_CAP_QUEUE_STATS},
     {EXOB_MSG_QUEUE_COUNT, EXOB_MSG_QUEUE_COUNT_RESPONSE, EXOB_CAP_QUEUE_COUNT},
@@ -419,6 +507,8 @@ static uint16_t dispatch(int dir, int peer, const exob_frame *in, reply *out, ui
     if ((caps & commands[i].gate) != commands[i].gate)
         return EXOB_ERROR_UNSUPPORTED_CAPABILITY;
     out->frame.type = commands[i].response;
+    if (in->type == EXOB_MSG_DIAGNOSTICS)
+        return diagnostics(out);
     if (in->type == EXOB_MSG_QUEUE_COUNT) {
         out->number = htobe64(queue_count());
         add_field(out, EXOB_FIELD_QUEUE_COUNT, &out->number, 8);
@@ -475,8 +565,8 @@ int observer_control_service(const char *directory, bool inspection, bool mutati
     int listener = observer_listener(dir, directory, "control.sock");
     if (listener < 0)
         return 1;
-    uint64_t caps =
-        EXOB_CAP_CONTROL_V1 | EXOB_CAP_QUEUE_LIST | EXOB_CAP_QUEUE_COUNT | EXOB_CAP_QUEUE_STATS;
+    uint64_t caps = EXOB_CAP_CONTROL_V1 | EXOB_CAP_QUEUE_LIST | EXOB_CAP_QUEUE_COUNT |
+                    EXOB_CAP_QUEUE_STATS | EXOB_CAP_DIAGNOSTICS;
     if (mutations) {
         caps |= EXOB_CAP_QUEUE_CONTROL | EXOB_CAP_FREEZE | EXOB_CAP_THAW | EXOB_CAP_REMOVE;
         if (deliver_drop_privilege)
