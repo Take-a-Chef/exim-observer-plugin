@@ -337,7 +337,6 @@ static bool daemon_snapshot(int *smtp, int *maximum, int *runners, long *pid, lo
     int fd = socket(AF_UNIX, SOCK_DGRAM | SOCK_CLOEXEC | SOCK_NONBLOCK, 0);
     if (fd < 0)
         return false;
-    int on = 1;
     unsigned char code = NOTIFY_OBSERVER_STATUS;
     /* Linux autobinds an abstract return address when SO_PASSCRED is enabled. */
     bool ok = setsockopt(fd, SOL_SOCKET, SO_PASSCRED, &on, sizeof(on)) == 0 &&
