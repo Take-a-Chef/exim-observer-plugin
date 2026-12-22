@@ -1,6 +1,7 @@
 """Private queue RPCs using the same synthetic agent as event tests."""
 
 import fcntl
+import json
 import re
 import socket
 import struct
@@ -11,7 +12,7 @@ from services import R, VERSION, number, packet, receive, worker
 
 WRITE = (R.CAP_CONTROL_V1 | R.CAP_QUEUE_CONTROL | R.CAP_FREEZE | R.CAP_THAW |
          R.CAP_REMOVE | R.CAP_RETRY | R.CAP_FORCE_DELIVERY)
-READ = R.CAP_CONTROL_V1 | R.CAP_QUEUE_COUNT | R.CAP_QUEUE_LIST
+READ = R.CAP_QUEUE_STATS | R.CAP_CONTROL_V1 | R.CAP_QUEUE_COUNT | R.CAP_QUEUE_LIST
 INSPECT = R.CAP_MESSAGE_HEADERS | R.CAP_MESSAGE_BODY | R.CAP_MESSAGE_LOG
 
 
@@ -148,6 +149,9 @@ def check_mutations(exim, out, config, session):
                 assert rpc(path, "QUEUE_GET", mid)[R.FIELD_FROZEN] == b"\1"
                 action("FORCE_DELIVERY", mid, 13, error=R.ERROR_TEMPORARY_ERROR)
                 assert rpc(path, "QUEUE_GET", mid)[R.FIELD_FROZEN] == b"\1"
+                stats = json.loads(rpc(path, "QUEUE_STATS")[R.FIELD_DATA])
+                assert (stats["messages"], stats["frozen"], stats["body_bytes"], stats["skipped"]) == (3,1,18,0), stats
+                assert stats["spool_free_bytes"] and stats["spool_free_inodes"]
                 action("THAW", mid, 8)
                 assert rpc(path, "QUEUE_GET", mid)[R.FIELD_FROZEN] == b"\0"
             with worker(out, "Control", path):

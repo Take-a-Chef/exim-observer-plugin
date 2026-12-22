@@ -5,6 +5,7 @@ Software version and wire-protocol version are independent. All work is experime
 ## Unreleased
 
 ### Added
+- Sample default queue statistics and spool capacity in one pass.
 
 - Gate freeze, thaw, retry, force and removal on explicit authorization and durable operation IDs.
 

@@ -230,3 +230,12 @@ MSG_THAW and MSG_REMOVE, respectively. It passes forced=false for retry,
 forced=true for force and give_up=false in both deliver_message calls.
 It requires deliver_drop_privilege and checks DELIVER_ATTEMPTED_NORMAL.
 See [ADR 0009](adr/0009-mutations.md).
+
+## Aggregate sampling (both releases)
+
+QUEUE_STATS scans input and split directories once. Like queue_list in queue.c
+it reads the atomic -H snapshot with spool_read_header, clears parser globals
+and resets the store after each record. It obtains body sizes without opening
+or locking the data file. This is a point-in-time estimate. Headers counted
+during concurrent removal or unreadable records contribute to skipped.
+statvfs measures free space and available inodes on the spool filesystem.

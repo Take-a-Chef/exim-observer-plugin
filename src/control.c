@@ -3,7 +3,9 @@
 #include "service.h"
 #include <dirent.h>
 #include <endian.h>
+#include <inttypes.h>
 #include <sys/file.h>
+#include <sys/statvfs.h>
 #include <sys/wait.h>
 
 enum { PAGE_LIMIT = 128, CHUNK_LIMIT = 32768 };
@@ -79,13 +81,49 @@ static bool handshake(int peer, uint64_t *caps) {
 }
 
 typedef struct {
+    uint64_t messages, frozen, bytes, oldest, skipped;
+} queue_stats;
+
+typedef struct {
+    queue_stats *stats;
     size_t count, limit;
     const char *after;
     char ids[PAGE_LIMIT][MESSAGE_ID_LENGTH + 1];
 } queue_page;
 
+/* Like queue_list, inspect atomic header snapshots and release each parser pool. */
+static void sample_message(queue_stats *stats, int fd, char subdir, const char *id) {
+    uschar name[MESSAGE_ID_LENGTH + 3];
+    struct stat st;
+    ++stats->messages;
+    (void)snprintf((char *)name, sizeof(name), "%s-D", id);
+    unsigned start = spool_data_start_offset(CUS id);
+    if (fstatat(fd, (const char *)name, &st, AT_SYMLINK_NOFOLLOW) != 0 || !S_ISREG(st.st_mode) ||
+        st.st_size < (off_t)start) {
+        ++stats->skipped;
+        return;
+    }
+    uint64_t bytes = (uint64_t)st.st_size - start;
+    name[strlen(id) + 1] = 'H';
+    message_subdir[0] = (uschar)subdir;
+    message_subdir[1] = 0;
+    rmark mark = store_mark();
+    if (fstatat(fd, (const char *)name, &st, AT_SYMLINK_NOFOLLOW) != 0 || !S_ISREG(st.st_mode) ||
+        spool_read_header(name, FALSE, TRUE) != spool_read_OK)
+        ++stats->skipped;
+    else {
+        stats->bytes += bytes;
+        if (f.deliver_freeze)
+            ++stats->frozen;
+        if (message_age > 0 && (uint64_t)message_age > stats->oldest)
+            stats->oldest = (uint64_t)message_age;
+    }
+    spool_clear_header_globals();
+    store_reset(mark);
+}
+
 /* Keep just the first page after the cursor, regardless of spool size or readdir order. */
-static void collect_id(queue_page *page, const char *name) {
+static void collect_id(queue_page *page, int fd, char subdir, const char *name) {
     size_t len = strlen(name);
     if ((len != MESSAGE_ID_LENGTH + 2 && len != MESSAGE_ID_LENGTH_OLD + 2) ||
         strcmp(name + len - 2, "-H"))
@@ -103,6 +141,10 @@ static void collect_id(queue_page *page, const char *name) {
         } else if (!isalnum((unsigned char)id[i]))
             return;
     }
+    if (page->stats) {
+        sample_message(page->stats, fd, subdir, id);
+        return;
+    }
     if (strcmp(id, page->after) <= 0)
         return;
     size_t pos = 0;
@@ -117,7 +159,7 @@ static void collect_id(queue_page *page, const char *name) {
     memcpy(page->ids[pos], id, len - 1);
 }
 
-static bool scan_queue(int fd, queue_page *page, bool top) {
+static bool scan_queue(int fd, queue_page *page, char subdir) {
     DIR *stream = fdopendir(fd);
     if (!stream) {
         close(fd);
@@ -132,16 +174,16 @@ static bool scan_queue(int fd, queue_page *page, bool top) {
             break;
         }
         const char *name = entry->d_name;
-        if (top && strlen(name) == 1 && isalnum((unsigned char)name[0])) {
+        if (!subdir && strlen(name) == 1 && isalnum((unsigned char)name[0])) {
             int sub = openat(fd, name, O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW);
             if (sub < 0 && errno == ENOENT)
                 continue;
-            if (sub < 0 || !scan_queue(sub, page, false)) {
+            if (sub < 0 || !scan_queue(sub, page, name[0])) {
                 ok = false;
                 break;
             }
         } else
-            collect_id(page, name);
+            collect_id(page, fd, subdir, name);
     }
     closedir(stream);
     return ok;
@@ -150,11 +192,29 @@ static bool scan_queue(int fd, queue_page *page, bool top) {
 static uint16_t list_queue(reply *out, const char *after, uint64_t limit) {
     if (limit > PAGE_LIMIT)
         return EXOB_ERROR_INVALID_REQUEST;
-    queue_page page = {.limit = (size_t)limit, .after = after};
+    queue_stats stats = {0};
+    queue_page page = {.stats = out->frame.type == EXOB_MSG_QUEUE_STATS_RESPONSE ? &stats : NULL,
+                       .limit = (size_t)limit,
+                       .after = after};
     int fd = open((const char *)spool_sname(CUS "input", CUS ""),
                   O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW);
-    if (fd < 0 ? errno != ENOENT : !scan_queue(fd, &page, true))
+    if (fd < 0 ? errno != ENOENT : !scan_queue(fd, &page, 0))
         return EXOB_ERROR_TEMPORARY_ERROR;
+    if (page.stats) {
+        struct statvfs space;
+        if (statvfs((const char *)spool_directory, &space) < 0)
+            return EXOB_ERROR_TEMPORARY_ERROR;
+        int n = snprintf((char *)out->bytes, sizeof(out->bytes),
+                         "{\"messages\":%" PRIu64 ",\"frozen\":%" PRIu64 ",\"body_bytes\":%" PRIu64
+                         ",\"oldest_seconds\":%" PRIu64 ",\"skipped\":%" PRIu64
+                         ",\"spool_free_bytes\":%" PRIu64 ",\"spool_free_inodes\":%" PRIu64 "}",
+                         stats.messages, stats.frozen, stats.bytes, stats.oldest, stats.skipped,
+                         (uint64_t)space.f_bavail * space.f_frsize, (uint64_t)space.f_favail);
+        if (n < 0 || (size_t)n >= sizeof(out->bytes))
+            return EXOB_ERROR_INTERNAL_ERROR;
+        add_field(out, EXOB_FIELD_DATA, out->bytes, (size_t)n);
+        return EXOB_ERROR_OK;
+    }
     size_t len = 0, last = 0;
     for (size_t i = 0; i < page.count; ++i) {
         last = len;
@@ -327,6 +387,8 @@ static const struct {
     uint16_t request, response;
     uint64_t gate;
 } commands[] = {
+    {EXOB_MSG_QUEUE_STATS, EXOB_MSG_QUEUE_STATS_RESPONSE,
+     EXOB_CAP_CONTROL_V1 | EXOB_CAP_QUEUE_STATS},
     {EXOB_MSG_QUEUE_COUNT, EXOB_MSG_QUEUE_COUNT_RESPONSE, EXOB_CAP_QUEUE_COUNT},
     {EXOB_MSG_QUEUE_LIST, EXOB_MSG_QUEUE_LIST_RESPONSE, EXOB_CAP_CONTROL_V1 | EXOB_CAP_QUEUE_LIST},
     {EXOB_MSG_QUEUE_GET, EXOB_MSG_QUEUE_GET_RESPONSE, EXOB_CAP_CONTROL_V1 | EXOB_CAP_QUEUE_LIST},
@@ -376,7 +438,7 @@ static uint16_t dispatch(int dir, int peer, const exob_frame *in, reply *out, ui
         return mutate(dir, peer, in, out, CUS id);
     const exob_field *bound = observer_field(in, EXOB_FIELD_LIMIT);
     uint64_t limit = bound ? read_number(bound) : 0;
-    if (in->type == EXOB_MSG_QUEUE_LIST)
+    if (in->type == EXOB_MSG_QUEUE_LIST || in->type == EXOB_MSG_QUEUE_STATS)
         return list_queue(out, id, limit);
     const exob_field *offset = observer_field(in, EXOB_FIELD_OFFSET);
     return inspect_message(out, in->type, CUS id, offset ? read_number(offset) : 0, limit);
@@ -413,7 +475,8 @@ int observer_control_service(const char *directory, bool inspection, bool mutati
     int listener = observer_listener(dir, directory, "control.sock");
     if (listener < 0)
         return 1;
-    uint64_t caps = EXOB_CAP_CONTROL_V1 | EXOB_CAP_QUEUE_LIST | EXOB_CAP_QUEUE_COUNT;
+    uint64_t caps =
+        EXOB_CAP_CONTROL_V1 | EXOB_CAP_QUEUE_LIST | EXOB_CAP_QUEUE_COUNT | EXOB_CAP_QUEUE_STATS;
     if (mutations) {
         caps |= EXOB_CAP_QUEUE_CONTROL | EXOB_CAP_FREEZE | EXOB_CAP_THAW | EXOB_CAP_REMOVE;
         if (deliver_drop_privilege)
