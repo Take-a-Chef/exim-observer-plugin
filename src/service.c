@@ -17,6 +17,8 @@
 #include <time.h>
 #include <unistd.h>
 
+enum { LOCAL_OBSERVATION_LIMIT = 5120 };
+
 int observer_directory(const char *path) {
     if (!path || path[0] != '/')
         return -1;
@@ -118,7 +120,7 @@ static bool submit(const char *path, uid_t uid, const char *name, const char *id
         f.fields[f.field_count++] = text_field(EXOB_FIELD_DETAILS, details);
     if (audit && *audit)
         f.fields[f.field_count++] = text_field(EXOB_FIELD_AUDIT, audit);
-    uint8_t wire[5120];
+    uint8_t wire[LOCAL_OBSERVATION_LIMIT];
     size_t n = 0;
     if (exob_encode(&f, wire, sizeof(wire), &n) != EXOB_ERROR_OK)
         return false;
@@ -372,7 +374,7 @@ int observer_forward(const char *directory, const char *agent, bool durable) {
         int peer = accept_peer(listener, true);
         if (peer < 0)
             continue;
-        uint8_t buf[5120];
+        uint8_t buf[LOCAL_OBSERVATION_LIMIT];
         ssize_t n = observer_readable(peer, 250)
                         ? recv(peer, buf, sizeof(buf), MSG_TRUNC | MSG_DONTWAIT)
                         : -1;
