@@ -96,17 +96,25 @@ DURABLE_EVENTS and persistent event storage. The default continues to use
 best-effort sessions. WAL mode reserves a sequence and syncs each canonical
 record under the service directory before forwarding. It sends one at a time
 and removes it only after a matching server and sequence acknowledgement.
-Reconnection replays the original bytes. Restart scans pending records in
+If the agent rejects a record permanently, the worker renames it to
+rejected-<sequence> and continues with the next one. It keeps at most 1024
+rejected files. Beyond that a rejected record stays pending and holds back later
+ones. Reconnection replays the original bytes. Restart scans pending records in
 sequence order. Never delete or reset the identity, counter or pending files.
 A damaged record or identity mismatch stops delivery. Inspect any interrupted
 wal.new or sequence.new write with the service stopped before recovery.
 
 The worker retains up to 16384 records of at most 6144 bytes each. At capacity
 it drops new observations. events.status reports pending, worker drops and
-sample time in seconds. Drops reset at worker restart. Socket loss before the
+sample time in seconds, followed by the number of rejected files. Drops reset at worker restart. Socket loss before the
 worker receives a record is outside this count. Monitor both queue capacity
 and free inodes. SMTP callbacks remain nonblocking. Timeouts, crashes before
 publication and disk faults can still leave sequence gaps.
+
+Rejected files hold the original event, including private audit data. A producer
+newer than the agent is one cause. To send them again, update the agent, stop the
+worker, rename each file back to wal-<sequence> and start the worker. Remove a
+file only after deciding that the event can be lost.
 
 ## Pending recipient snapshots
 

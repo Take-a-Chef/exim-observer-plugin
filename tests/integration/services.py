@@ -149,6 +149,67 @@ def check_events(exim, out, config, session):
             cfg.write_text(config)
 
 
+def check_rejection(out, root, local, agent):
+    """Only a permanent rejection sets a record aside, and only within the limit."""
+    def exchange(sequence, reply):
+        while True:
+            with agent.accept()[0] as peer:
+                peer.settimeout(4)
+                offer = receive(peer)[2][R.FIELD_CAPABILITIES]
+                try:
+                    peer.sendall(packet(R.MSG_HELLO_ACK, {
+                        R.FIELD_SELECTED_VERSION: VERSION, R.FIELD_CAPABILITIES: offer}))
+                except BrokenPipeError:
+                    continue  # The worker gave up on this attempt while it waited in the backlog.
+                assert receive(peer)[1] == sequence
+                peer.sendall(reply)
+                if reply[6:8] == struct.pack("!H", R.MSG_ERROR):
+                    assert peer.recv(1) == b""
+                return
+
+    def error(code):
+        return packet(R.MSG_ERROR, {R.FIELD_ERROR_CODE: struct.pack("!H", code)})
+
+    def rejected():
+        return int((root / "events.status").read_text().split()[3])
+
+    def wait(condition):
+        for _ in range(300):
+            if condition():
+                return
+            time.sleep(0.01)
+        raise AssertionError(sorted(p.name for p in root.iterdir()))
+
+    def observe():
+        with socket.socket(socket.AF_UNIX, socket.SOCK_SEQPACKET) as client:
+            client.connect(str(local))
+            client.sendall(packet(R.MSG_LOCAL_OBSERVATION, {
+                R.FIELD_TIMESTAMP: number(42), R.FIELD_NATIVE_NAME: b"dns:fail"}))
+
+    record, aside, following = (root / name for name in (
+        "wal-00000000000000000002", "rejected-00000000000000000002", "wal-00000000000000000003"))
+    with worker(out, "Events", local):
+        observe()
+        observe()
+        wait(following.is_file)
+        original = record.read_bytes()
+        exchange(2, error(R.ERROR_TEMPORARY_ERROR))
+        exchange(2, error(R.ERROR_INVALID_REQUEST))
+        wait(aside.is_file)
+        assert aside.read_bytes() == original and not record.exists()
+        exchange(3, packet(R.MSG_EVENT_ACK, {
+            R.FIELD_SERVER_ID: b"mx-test", R.FIELD_ACK_SEQUENCE: number(3)}))
+        wait(lambda: not following.exists() and rejected() == 1)
+    for index in range(1023):
+        (root / f"rejected-{index + 10:020}").touch()
+    with worker(out, "Events", local):
+        observe()
+        record = root / "wal-00000000000000000004"
+        exchange(4, error(R.ERROR_INVALID_REQUEST))
+        exchange(4, error(R.ERROR_INVALID_REQUEST))
+        assert record.is_file() and rejected() == 1024
+
+
 def check_wal(exim, out, config):
     with tempfile.TemporaryDirectory() as tmp, socket.socket(socket.AF_UNIX, socket.SOCK_SEQPACKET) as agent:
         root = Path(tmp)
@@ -192,5 +253,6 @@ def check_wal(exim, out, config):
                                 break
                             time.sleep(0.01)
                         assert not record.exists()
+            check_rejection(out, root, local, agent)
         finally:
             cfg.write_text(config)

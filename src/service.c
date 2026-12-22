@@ -198,10 +198,11 @@ static bool negotiate(observer_event_socket *state, const char *agent) {
     return state->ready;
 }
 
-enum { WAL_LIMIT = 16384, RECORD_MAX = 6144 };
+/* REJECTED_LIMIT bounds the disk used if an incompatible agent rejects everything. */
+enum { WAL_LIMIT = 16384, RECORD_MAX = 6144, REJECTED_LIMIT = 1024 };
 typedef struct {
     uint64_t ids[WAL_LIMIT];
-    size_t count, head;
+    size_t count, head, rejected;
     uint64_t dropped;
     time_t retry;
 } backlog;
@@ -229,6 +230,8 @@ static bool recover(int dir, backlog *pending, uint64_t last) {
             break;
         }
         const char *name = entry->d_name;
+        if (!strncmp(name, "rejected-", 9))
+            ++pending->rejected;
         if (strncmp(name, "wal-", 4) != 0)
             continue;
         if (pending->count >= WAL_LIMIT || strlen(name) != 24 ||
@@ -262,19 +265,31 @@ static bool persist(int dir, backlog *pending, const exob_frame *frame) {
     return true;
 }
 
-static bool acknowledged(int peer, const char *server, uint64_t seq) {
+typedef enum { REPLY_NONE, REPLY_ACCEPTED, REPLY_REJECTED } event_reply;
+
+static event_reply read_reply(int peer, const char *server, uint64_t seq) {
     uint8_t buf[512];
     ssize_t n =
         observer_readable(peer, 1000) ? recv(peer, buf, sizeof(buf), MSG_TRUNC | MSG_DONTWAIT) : -1;
     exob_frame ack;
     if (n <= 0 || (size_t)n > sizeof(buf) || exob_decode(buf, (size_t)n, &ack) != EXOB_ERROR_OK ||
-        ack.type != EXOB_MSG_EVENT_ACK || ack.version.minor != EXOB_MINOR)
-        return false;
+        ack.version.minor != EXOB_MINOR)
+        return REPLY_NONE;
+    const exob_field *code = observer_field(&ack, EXOB_FIELD_ERROR_CODE);
+    if (ack.type == EXOB_MSG_ERROR && !observer_field(&ack, EXOB_FIELD_REQUEST_ID) && code) {
+        const uint16_t permanent = htobe16(EXOB_ERROR_INVALID_REQUEST);
+        return memcmp(code->value, &permanent, sizeof(permanent)) ? REPLY_NONE : REPLY_REJECTED;
+    }
+    if (ack.type != EXOB_MSG_EVENT_ACK)
+        return REPLY_NONE;
     const exob_field *name = observer_field(&ack, EXOB_FIELD_SERVER_ID);
     const exob_field *number = observer_field(&ack, EXOB_FIELD_ACK_SEQUENCE);
     uint64_t expected = htobe64(seq);
     return name && number && name->length == strlen(server) &&
-           !memcmp(name->value, server, name->length) && !memcmp(number->value, &expected, 8);
+                   !memcmp(name->value, server, name->length) &&
+                   !memcmp(number->value, &expected, 8)
+               ? REPLY_ACCEPTED
+               : REPLY_NONE;
 }
 
 static bool replay_one(int dir, backlog *pending, const char *server, observer_event_socket *state,
@@ -308,13 +323,26 @@ static bool replay_one(int dir, backlog *pending, const char *server, observer_e
         need |= EXOB_CAP_EVENT_DETAILS;
     if (observer_field(&frame, EXOB_FIELD_AUDIT))
         need |= EXOB_CAP_AUDIT_EVENTS;
-    if (!negotiate(state, agent) || (state->negotiated & need) != need ||
-        !observer_send(state->fd, &frame) || !acknowledged(state->fd, server, seq)) {
+    event_reply reply = REPLY_NONE;
+    if (negotiate(state, agent) && (state->negotiated & need) == need &&
+        observer_send(state->fd, &frame))
+        reply = read_reply(state->fd, server, seq);
+    if (reply != REPLY_ACCEPTED)
         observer_socket_close(state);
+    if (reply == REPLY_NONE || (reply == REPLY_REJECTED && pending->rejected >= REJECTED_LIMIT)) {
         pending->retry = time(NULL) + 1;
         return true;
     }
-    if (unlinkat(dir, path, 0) < 0 || fsync(dir) < 0)
+    if (reply == REPLY_REJECTED) {
+        /* Replay is ordered, so a record the agent never accepts would hold back the rest. */
+        char aside[32];
+        (void)snprintf(aside, sizeof(aside), "rejected-%020" PRIu64, seq);
+        if (renameat(dir, path, dir, aside) < 0)
+            return false;
+        ++pending->rejected;
+    } else if (unlinkat(dir, path, 0) < 0)
+        return false;
+    if (fsync(dir) < 0)
         return false;
     pending->head = (pending->head + 1) % WAL_LIMIT;
     --pending->count;
@@ -323,8 +351,8 @@ static bool replay_one(int dir, backlog *pending, const char *server, observer_e
 
 static void report_backlog(int dir, const backlog *pending) {
     char status[96];
-    int n = snprintf(status, sizeof(status), "%zu %" PRIu64 " %lld\n", pending->count,
-                     pending->dropped, (long long)time(NULL));
+    int n = snprintf(status, sizeof(status), "%zu %" PRIu64 " %lld %zu\n", pending->count,
+                     pending->dropped, (long long)time(NULL), pending->rejected);
     if (n > 0)
         (void)publish_file(dir, "events.tmp", "events.status", status, (size_t)n, false);
 }
