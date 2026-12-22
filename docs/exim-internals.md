@@ -179,31 +179,12 @@ do not circumvent the native privilege model.
 The compatibility header enforces the minimum Exim version and wraps debug selection.
 Do not add queue/message wrappers until a protocol schema and worker model exist.
 
-## Protocol boundary discovered during analysis
+## Service mode and event identity
 
-The sibling protocol draft 0.1 defines HELLO, HELLO_ACK, ERROR, MESSAGE_ACCEPTED,
-QUEUE_COUNT and its response. Other event/command IDs are reserved, without payload
-schemas, response semantics, pagination or chunking. It also requires a durable
-server-scoped event sequence; a PID-local counter is not conformant. The plugin
-must not silently replace that identity with a process-local sequence.
-
-Initial module loading, configuration, fail-open IPC and native callback tests can
-be proven without inventing wire fields. Full event forwarding/control require
-reviewed changes to the protocol project, including replay identity/transport
-negotiation appropriate to many short-lived Exim processes. No feature is supported
-merely because its numeric ID is reserved. Minimal handshake advertises zero
-application capabilities until those implementations are ready.
-
-## Implemented milestone follow-up
-
-The initial source analysis above records pristine upstream behavior. The current
-integration patches implement readconf option aliases and the central generic event
-callback. They append the callback and change MMM1 to private OBS1, retaining
-the loader's compatibility check. The dispatcher preserves errno and runs before
-native event_action expansion. Guarded call sites remain explicitly incomplete.
-Observer uses ANY_DEBUG and is_debug("load") to avoid casting away const.
-Full compiler and runtime evidence is recorded in COMPATIBILITY.md.
-No queue, spool mutation or daemon hook is added.
+On both releases patch 0005 adds the service callback to misc_module_info
+and dispatches it after tcp_init in src/exim.c. The new private ABI is OBS2.
+The worker owns its descriptors and sequence state separately from the SMTP
+daemon. See [ADR 0005](adr/0005-event-worker.md).
 
 ### Standard descriptors during delivery
 

@@ -10,11 +10,14 @@ typedef struct {
     int fd;
     pid_t owner;
     bool ready;
+    uint64_t offered;
+    uint64_t negotiated;
     uint64_t unavailable;
     uint64_t protocol_errors;
 } observer_event_socket;
 #define OBSERVER_EVENT_SOCKET_INIT {.fd = -1}
 
+bool observer_peer_matches(int fd, uid_t uid);
 bool observer_socket_path_valid(const char *path);
 /* One bounded, nonblocking handshake/liveness step; preserves errno.
  * Path is immutable for a session; close explicitly before changing it. */

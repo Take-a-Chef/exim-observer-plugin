@@ -24,10 +24,10 @@ warnings, not a claimed complete Exim static-analysis or sanitizer audit.
 
 Rebuild observer_miscmod.so with each version's generated headers/configuration.
 The loader uses observer_module_info and checks MISC_MODULE_MAGIC. Original misc
-ABI is MMM1 in both releases. The generic event extension uses private **OBS1**
-(0x4f425331); rebuild **all** misc modules. It is not an upstream-assigned ABI.
+ABI is MMM1 in both releases. The generic event extension uses private **OBS2**
+(0x4f425332); rebuild **all** misc modules. It is not an upstream-assigned ABI.
 
-Both releases share three patches. The 4.100.3 directory links to the common
+Both releases share the following base patches. The 4.100.3 directory links to the common
 files in `patches/exim-4.100.2/`.
 
 1. `0001-observer-module-options.patch` adds sorted `opt_misc_module` aliases in
@@ -47,15 +47,10 @@ before and after each build. No static-module integration is implemented.
 
 ## Protocol and feature limits
 
-The dependency revision is recorded in protocol.lock.json: experimental draft 0.1,
-C reference codec and shared vectors. No duplicate wire constants. HELLO/ACK is the
-only plugin wire exchange; application capabilities are empty. Wire stability and
-plugin C API stability are distinct, both currently experimental.
-
-Full lifecycle/queue schemas are missing from that draft. MESSAGE_ACCEPTED exists,
-but its durable server-scoped sequence has no agreed nonblocking allocation
-mechanism across Exim processes. A process-local counter would violate the contract.
-No application event is emitted with fabricated identity. See docs/protocol.md.
+Patches 0005 and 0006 add the isolated service mode and directory option.
+Both releases are tested with a synthetic agent, restart, exclusive counter
+ownership and a malformed sequence. See [protocol](docs/protocol.md) and
+[ADR 0005](docs/adr/0005-event-worker.md) for provisioning and loss semantics.
 
 Other constraints identified in the sources:
 

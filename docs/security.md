@@ -9,15 +9,14 @@ Nonblocking event failure must leave SMTP acceptance and delivery unchanged. Nat
 callbacks return OK or void; counters replace repeated normal logging. Debug event
 names are native constants; message content is not logged by Observer.
 
-The agent owns events.sock. Production runtime directories must have controlled
-ownership and permissions. The minimal event client does not yet authenticate the
-server's credentials and sends only a zero-capability HELLO. Peer verification is
-required before adding sensitive application event payloads. A future control
-listener must enforce SO_PEERCRED and an explicit UID/GID policy before requests.
+The event worker and agent must run as the Exim UID. Local worker connections
+and the agent socket are checked with SO_PEERCRED before sending event data.
+Use a trusted private directory. The fallback zero-capability handshake
+transmits no application data.
 
 Do not install these test binaries setuid or run integration against a real spool.
 Test configurations deliberately accept all recipients in their private stdio SMTP
 session. The minimal build disables TLS and optional modules; it is not an MTA
 installation recipe. Reference sources and protocol revision are checksum/revision
-checked. All modules must be rebuilt for the private OBS1 ABI; magic checks are
+checked. All modules must be rebuilt for the private OBS2 ABI; magic checks are
 not bypassed.

@@ -1,0 +1,16 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
+#ifndef OBSERVER_SERVICE_H
+#define OBSERVER_SERVICE_H
+#include "exim_observer_protocol.h"
+#include <stdbool.h>
+#include <sys/types.h>
+
+int observer_directory(const char *path);
+int observer_listener(int dir, const char *path, const char *name);
+int observer_accept(int listener);
+bool observer_readable(int fd, int timeout);
+const exob_field *observer_field(const exob_frame *frame, uint16_t tag);
+bool observer_send(int fd, const exob_frame *frame);
+void observer_submit(const char *path, uid_t uid, const char *name, const char *id);
+int observer_forward(const char *directory, const char *agent);
+#endif

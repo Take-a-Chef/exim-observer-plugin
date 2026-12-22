@@ -1,36 +1,33 @@
-# Protocol dependency and unresolved integration contracts
+# Protocol and event service
 
-Use the C codec, public/generated headers and canonical vectors from the exact
-revision in protocol.lock.json. All multibyte values and framing are encoded by
-that codec; no wire structs or locally invented constants are sent. Current plugin
-traffic is HELLO followed by validation of HELLO_ACK for draft 0.1 with capabilities
-zero. Frames are bounded by the protocol maximum before decoding. Unknown optional
-fields follow the shared codec's compatibility rules. Unexpected ACK capabilities,
-version, type or malformed payload close the connection without affecting mail.
+The pinned C codec handles framing, validation and negotiation. Without
+`observer_directory` the module performs only a draft 0.1 HELLO with zero
+capabilities. With a directory, the worker negotiates events and native-events.
+It sends NATIVE_EVENT only when the agent selects both bits. The event name
+comes from Exim and the Exim ID is optional. No action expansion, address,
+header contents or free-form diagnostic crosses this link.
 
-After the initial ACK the event connection is send-only. Unexpected inbound
-data, including a duplicate HELLO_ACK, invalidates the session. A later callback
-can reconnect. The zero-timeout poll also detects transport shutdown.
+The event connection is send-only after HELLO_ACK. Unexpected inbound data,
+including a duplicate ACK, invalidates the session. A later event can reconnect.
+[ADR 0005](adr/0005-event-worker.md) describes the local transport and counter.
 
-## Contracts needed before application events and control
+## Provisioning a new producer
 
-The current protocol implements HELLO, HELLO_ACK, ERROR, MESSAGE_ACCEPTED,
-QUEUE_COUNT and QUEUE_COUNT_RESPONSE. Other requested IDs are reservations, not
-message schemas. Reservations are insufficient to implement queue pagination,
-message chunks, recipient lifecycle or authentication/capability semantics.
+Use a persistent local directory owned by the unprivileged Exim user with mode
+0700 and trusted parent directories. Provision these files once, before starting
+the service, as that user, with mode 0600.
 
-The existing event identity requires durable server_id + monotonic sequence,
-including replay/restart behavior. Exim's multiple processes cannot meet that
-requirement with PID/time/random/per-process counters. Blocking on a shared durable
-allocator in the SMTP path would violate fail-open, no-fsync requirements.
+- `server_id` contains a unique durable protocol identifier followed by LF.
+- `sequence` contains the last allocated unsigned decimal number followed by LF.
+  Use 0 only for a new identity. A missing or malformed counter prevents startup.
 
-A protocol decision must specify whether a separately identified producer-ingress
-message lets the agent assign WAL sequences, or how sequence ranges are safely
-allocated without blocking Exim. It also needs event/request fields, size limits,
-unknown-capability behavior and canonical C fixtures for every new operation.
-Neither alternative is silently implemented here. Tracking UUIDs alone do not
-replace the sequence rule in the current contract.
+Configure `observer_enabled = true`, `observer_directory` with that absolute path
+and `observer_events_socket` with the agent's absolute SEQPACKET socket path.
+Run the matching patched binary as the Exim user with `-bObserverEvents` and
+no other arguments. It owns `submit.sock`. A stale socket is replaced only
+under the exclusive service lock. If a crash leaves `sequence.new`, stop the
+worker and verify the authoritative sequence file before removing that unused
+temporary file. Never reset the sequence to repair a failed start.
 
-These decisions belong in the independent protocol repository with spec, registry,
-codec, vectors and compatibility tests updated together. Until then the plugin
-advertises no application capabilities and implements no control listener.
+Use a supervisor and monitor worker exits, disk space and sequence gaps.
+A slow or missing agent can cause loss. SMTP and delivery continue normally.

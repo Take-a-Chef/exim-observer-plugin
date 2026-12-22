@@ -1,8 +1,9 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
 // NOLINTNEXTLINE(bugprone-reserved-identifier): glibc feature-test macro.
-#define _GNU_SOURCE
+#define _GNU_SOURCE 1
 #include "event_socket.h"
 #include "exim_observer_protocol.h"
+#include <endian.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <poll.h>
@@ -31,18 +32,26 @@ void observer_socket_close(observer_event_socket *state) {
         (void)close(state->fd);
     state->fd = -1;
     state->ready = false;
+    state->negotiated = 0;
     errno = saved_errno;
 }
 
-static bool send_hello(int fd) {
+bool observer_peer_matches(int fd, uid_t uid) {
+    struct ucred peer;
+    socklen_t len = sizeof(peer);
+    return getsockopt(fd, SOL_SOCKET, SO_PEERCRED, &peer, &len) == 0 && len == sizeof(peer) &&
+           peer.uid == uid;
+}
+
+static bool send_hello(int fd, uint64_t offered) {
     const uint8_t version[] = {EXOB_MAJOR, EXOB_MINOR};
-    const uint8_t capabilities[8] = {0};
+    const uint64_t capabilities = htobe64(offered);
     exob_frame frame = {.version = {EXOB_MAJOR, EXOB_MINOR},
                         .type = EXOB_MSG_HELLO,
                         .field_count = 3,
                         .fields = {{EXOB_FIELD_MIN_VERSION, 2, version},
                                    {EXOB_FIELD_MAX_VERSION, 2, version},
-                                   {EXOB_FIELD_CAPABILITIES, 8, capabilities}}};
+                                   {EXOB_FIELD_CAPABILITIES, 8, (const uint8_t *)&capabilities}}};
     uint8_t wire[64];
     size_t length = 0;
     if (exob_encode(&frame, wire, sizeof(wire), &length) != EXOB_ERROR_OK)
@@ -52,7 +61,7 @@ static bool send_hello(int fd) {
 }
 
 /* Validation borrows the packet only for this call; no socket state is changed. */
-static bool valid_ack(const uint8_t *wire, size_t length) {
+static bool valid_ack(observer_event_socket *state, const uint8_t *wire, size_t length) {
     exob_frame frame;
     if (exob_decode(wire, length, &frame) != EXOB_ERROR_OK || frame.type != EXOB_MSG_HELLO_ACK ||
         frame.version.major != EXOB_MAJOR || frame.version.minor != EXOB_MINOR)
@@ -63,10 +72,13 @@ static bool valid_ack(const uint8_t *wire, size_t length) {
         if (field->id == EXOB_FIELD_SELECTED_VERSION &&
             (field->value[0] != EXOB_MAJOR || field->value[1] != EXOB_MINOR))
             return false;
-        if (field->id == EXOB_FIELD_CAPABILITIES)
-            for (size_t j = 0; j < field->length; ++j)
-                if (field->value[j] != 0)
-                    return false;
+        if (field->id == EXOB_FIELD_CAPABILITIES) {
+            uint64_t caps;
+            memcpy(&caps, field->value, sizeof(caps));
+            state->negotiated = be64toh(caps);
+            if ((state->negotiated & ~state->offered) != 0)
+                return false;
+        }
     }
     return true;
 }
@@ -89,7 +101,8 @@ static bool connect_peer(observer_event_socket *state, const char *path) {
     }
     return connect(state->fd, (const struct sockaddr *)&address,
                    (socklen_t)(offsetof(struct sockaddr_un, sun_path) + length + 1)) == 0 &&
-           send_hello(state->fd);
+           (state->offered == 0 || observer_peer_matches(state->fd, geteuid())) &&
+           send_hello(state->fd, state->offered);
 }
 
 static void unavailable(observer_event_socket *state) {
@@ -106,7 +119,7 @@ static void receive_ack(observer_event_socket *state) {
         unavailable(state);
         return;
     }
-    if ((size_t)length > sizeof(wire) || !valid_ack(wire, (size_t)length)) {
+    if ((size_t)length > sizeof(wire) || !valid_ack(state, wire, (size_t)length)) {
         ++state->protocol_errors;
         observer_socket_close(state);
         return;

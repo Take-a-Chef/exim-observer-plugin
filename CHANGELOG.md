@@ -6,6 +6,8 @@ Software version and wire-protocol version are independent. All work is experime
 
 ### Added
 
+- OBS2 event worker with authenticated local submissions, native event forwarding and persistent sequencing.
+
 - Strict GCC/Clang compiler matrix, separate module diagnostic logs and an audit
   distinguishing plugin results from patched Exim core results.
 - Exim 4.100.2 and 4.100.3 source analysis, immutable manifests and integration patches.

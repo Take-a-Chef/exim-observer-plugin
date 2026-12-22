@@ -1,0 +1,49 @@
+--- a/src/structs.h
++++ b/src/structs.h
+@@ -1049,7 +1049,8 @@
+   /* Synchronous notification only; must not alter mail processing. */
+   void		(*event)(const uschar *, const uschar *);
++  int		(*service)(const uschar *);
+ } misc_module_info;
+ 
+-#define MISC_MODULE_MAGIC	0x4f425331	/* OBS1: local event-hook ABI; rebuild all misc modules */
++#define MISC_MODULE_MAGIC	0x4f425332	/* OBS2: local event-hook ABI; rebuild all misc modules */
+ 
+ 
+--- a/src/exim.c
++++ b/src/exim.c
+@@ -1873,4 +1873,5 @@
+ gid_t original_egid;
+ BOOL admin_only_arg = FALSE;
++const uschar * module_service = NULL;
+ BOOL arg_queue_only = FALSE, bi_option = FALSE, checking = FALSE,
+ 	count_queue = FALSE, extract_recipients = FALSE, flag_G = FALSE,
+@@ -2533,4 +2534,11 @@
+ 	  break;
+ 
++
++	/* Dedicated, unprivileged module worker. Do not mix with other modes. */
++	case 'O':
++	  if (argc != 2 || Ustrcmp(argrest, "bserverEvents") != 0)
++	    badarg = TRUE;
++	  else module_service = argrest + 7;
++	  break;
+ 
+ 	/* -bP: List the configuration variables given as the address list.
+@@ -5119,4 +5127,16 @@
+ tcp_init();
+ 
++if (module_service)
++  {
++  misc_module_info * mi = misc_mod_findonly(US"observer");
++  if (  !f.admin_user || !exim_uid || real_uid != exim_uid
++     || getuid() != exim_uid || geteuid() != exim_uid
++     || getgid() != exim_gid || getegid() != exim_gid)
++    exim_fail("Observer service requires the unprivileged Exim account");
++  if (!mi || !mi->service)
++    exim_fail("Observer service unavailable");
++  exim_exit(mi->service(module_service));
++  }
++
+ /* Handle a request to deliver one or more messages that are already on the
+ queue. Values of msg_action other than MSG_DELIVER and MSG_LOAD are dealt with

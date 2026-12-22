@@ -3,7 +3,9 @@
 
 #include "compat/compat.h"
 #include "event_socket.h"
+#include "service.h"
 
+static uschar *observer_directory_path;
 static BOOL observer_enabled = FALSE;
 static uschar default_events_socket[] = "/run/exim-observer/events.sock";
 static uschar *observer_events_socket = default_events_socket;
@@ -12,12 +14,12 @@ static observer_event_socket events = OBSERVER_EVENT_SOCKET_INIT;
 static BOOL observer_init(void *info) {
     (void)info;
     /* Config assignment follows this callback; no socket or spool access here. */
-    OBSERVER_DEBUG debug_printf("Observer: module initialized (minimal, capabilities=0)\n");
+    OBSERVER_DEBUG debug_printf("Observer: module initialized\n");
     return TRUE;
 }
 
 static int observer_msg_init(void) {
-    if (observer_enabled)
+    if (observer_enabled && !observer_directory_path)
         observer_socket_step(&events, (const char *)observer_events_socket);
     return OK;
 }
@@ -30,11 +32,16 @@ static int observer_conn_init(const uschar *helo, const uschar *address, const u
 }
 
 static void observer_native_event(const uschar *event, const uschar *data) {
-    (void)data;
     if (!observer_enabled)
         return;
-    observer_socket_step(&events, (const char *)observer_events_socket);
-    /* Diagnostic only: no message content and no protocol event claims. */
+    if (observer_directory_path) {
+        const uschar *id = strcmp((const char *)event, "proc:deliver") == 0
+                               ? data
+                               : (strncmp((const char *)event, "msg:", 4) == 0 ? message_id : NULL);
+        observer_submit((const char *)observer_directory_path, exim_uid, (const char *)event,
+                        (const char *)id);
+    } else
+        observer_socket_step(&events, (const char *)observer_events_socket);
     OBSERVER_DEBUG debug_printf("Observer: native event %s\n", event);
 }
 
@@ -43,7 +50,15 @@ static void observer_smtp_reset(void) {
     observer_socket_close(&events);
 }
 
+static int observer_service(const uschar *mode) {
+    if (!observer_enabled || !observer_directory_path || strcmp((const char *)mode, "Events") != 0)
+        return 1;
+    return observer_forward((const char *)observer_directory_path,
+                            (const char *)observer_events_socket);
+}
+
 static optionlist observer_options[] = {
+    {"observer_directory", opt_stringptr, {&observer_directory_path}},
     {"observer_enabled", opt_bool, {&observer_enabled}},
     {"observer_events_socket", opt_stringptr, {&observer_events_socket}},
 };
@@ -57,6 +72,7 @@ misc_module_info observer_module_info = {
     .smtp_reset = observer_smtp_reset,
     .msg_init = observer_msg_init,
     .event = observer_native_event,
+    .service = observer_service,
     .options = observer_options,
     .options_count = sizeof(observer_options) / sizeof(observer_options[0]),
 };

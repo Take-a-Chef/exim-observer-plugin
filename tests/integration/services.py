@@ -1,0 +1,121 @@
+"""Private service integration with a synthetic agent speaking the pinned protocol."""
+
+from contextlib import contextmanager
+import os
+from pathlib import Path
+import re
+import socket
+import struct
+import subprocess
+import tempfile
+import time
+from types import SimpleNamespace
+
+
+def registry():
+    root = Path(os.environ.get("PROTOCOL_ROOT", Path(__file__).resolve().parents[3] / "exim-observer-protocol"))
+    text = (root / "include/exob_registry.h").read_text()
+    return SimpleNamespace(**{
+        key: int(value)
+        for key, value in re.findall(r"^#define EXOB_(\w+) (?:UINT64_C\()?(\d+)", text, re.M)
+    })
+
+
+R = registry()
+VERSION = bytes((R.MAJOR, R.MINOR))
+
+
+def number(value):
+    return struct.pack("!Q", value)
+
+
+def packet(kind, fields):
+    body = b"".join(struct.pack("!HH", k, len(v)) + v for k, v in sorted(fields.items()))
+    return struct.pack("!4s2sHIIQ", b"EXOB", VERSION, kind, 0, len(body), 0) + body
+
+
+def receive(peer):
+    wire = peer.recv(R.HEADER_SIZE + R.MAX_PAYLOAD + 1)
+    magic, version, kind, flags, size, sequence = struct.unpack_from("!4s2sHIIQ", wire)
+    assert (magic, version, flags, size) == (b"EXOB", VERSION, 0, len(wire) - R.HEADER_SIZE)
+    fields = {}
+    pos = R.HEADER_SIZE
+    while pos < len(wire):
+        key, length = struct.unpack_from("!HH", wire, pos)
+        pos += 4
+        assert key not in fields
+        fields[key] = wire[pos:pos + length]
+        pos += length
+    assert pos == len(wire)
+    return kind, sequence, fields
+
+
+@contextmanager
+def worker(out, mode, path):
+    with subprocess.Popen([out / "exim", "-bObserver" + mode]) as proc:
+        try:
+            for _ in range(250):
+                assert proc.poll() is None, (mode, proc.returncode)
+                if path.is_socket():
+                    break
+                time.sleep(0.02)
+            else:
+                raise AssertionError(f"{mode} did not start")
+            yield
+        finally:
+            proc.terminate()
+            try:
+                proc.wait(timeout=3)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                proc.wait()
+            path.unlink(missing_ok=True)
+
+
+def check_events(exim, out, config, session):
+    with tempfile.TemporaryDirectory() as tmp, socket.socket(socket.AF_UNIX, socket.SOCK_SEQPACKET) as agent:
+        root = Path(tmp)
+        (root / "server_id").write_text("mx-test\n")
+        counter = root / "sequence"
+        counter.write_text("0\n")
+        counter.chmod(0o600)
+        path = str(root / "agent.sock")
+        agent.bind(path)
+        agent.listen(2)
+        agent.settimeout(4)
+        cfg = out / "exim.conf"
+        cfg.write_text(f"observer_directory = {root}\n" + config.replace(str(out / "missing.sock"), path))
+        try:
+            seq = 0
+            for _ in range(2):
+                with worker(out, "Events", root / "submit.sock"):
+                    assert exim(["-bObserverEvents"], expect_success=False).returncode
+                    smtp = exim(["-bs", "-odq"], session)
+                    mid = re.search(r"250 OK id=([A-Za-z0-9-]+)", smtp.stdout)[1]
+                    exim(["-M", mid])
+                    with agent.accept()[0] as peer:
+                        peer.settimeout(4)
+                        kind, initial, fields = receive(peer)
+                        assert (kind, initial) == (R.MSG_HELLO, 0)
+                        caps = R.CAP_EVENTS | R.CAP_NATIVE_EVENTS
+                        assert fields[R.FIELD_CAPABILITIES] == number(caps)
+                        peer.sendall(packet(R.MSG_HELLO_ACK, {
+                            R.FIELD_SELECTED_VERSION: VERSION, R.FIELD_CAPABILITIES: number(caps)
+                        }))
+                        names = []
+                        while b"msg:complete" not in names:
+                            kind, current, fields = receive(peer)
+                            seq += 1
+                            assert kind == R.MSG_NATIVE_EVENT and current == seq
+                            assert fields[R.FIELD_SERVER_ID] == b"mx-test"
+                            assert fields[R.FIELD_EVENT_ID] == f"mx-test:{seq}".encode()
+                            name = fields[R.FIELD_NATIVE_NAME]
+                            if name.startswith((b"proc:", b"msg:")):
+                                assert fields[R.FIELD_EXIM_ID] == mid.encode(), (name,fields)
+                            names.append(name)
+                        assert names.count(b"msg:delivery") == 2 and b"proc:deliver" in names
+                        assert int(counter.read_text()) == seq
+            counter.write_text("corrupt\n")
+            exim(["-bObserverEvents"], expect_success=False)
+        finally:
+            cfg.write_text(config)

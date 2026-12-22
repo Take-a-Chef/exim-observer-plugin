@@ -34,14 +34,14 @@ test: unit test-vectors test-build
 test-vectors: check-protocol
 	$(MAKE) -C $(PROTOCOL_ROOT) test-vectors
 integration: build
-	python3 tests/integration/minimal.py --version $(EXIM_VERSION) --cc $(if $(filter default,$(origin CC)),gcc,$(CC))
+	PROTOCOL_ROOT=$(PROTOCOL_ROOT) python3 tests/integration/minimal.py --version $(EXIM_VERSION) --cc $(if $(filter default,$(origin CC)),gcc,$(CC))
 format fmt:
 	clang-format -i src/*.c src/*.h src/compat/*.h tests/unit/*.c
 format-check:
 	clang-format --dry-run --Werror src/*.c src/*.h src/compat/*.h tests/unit/*.c
 lint:
-	clang-tidy src/event_socket.c tests/unit/test_event_socket.c -- $(CPPFLAGS) -std=c11
-	cppcheck --enable=warning,style,performance,portability --error-exitcode=1 --std=c11 --suppress=missingIncludeSystem $(CPPFLAGS) src/event_socket.c tests/unit/test_event_socket.c
+	clang-tidy src/event_socket.c src/service.c tests/unit/test_event_socket.c -- -D_GNU_SOURCE=1 $(CPPFLAGS) -std=c11
+	cppcheck --enable=warning,style,performance,portability --error-exitcode=1 --std=c11 --suppress=missingIncludeSystem -D_GNU_SOURCE=1 $(CPPFLAGS) src/event_socket.c src/service.c tests/unit/test_event_socket.c
 check: check-protocol format-check lint test patch-apply
 check-all: check
 	$(MAKE) test-compilers

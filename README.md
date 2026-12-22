@@ -7,9 +7,9 @@ Unix socket handshake, and a build and integration test harness.
 The minimum and default Exim version is **4.100.2**. The build also supports
 **4.100.3**. Each release needs its own verified sources and rebuilt module.
 
-Tracking headers, application event serialization, the control listener, queue
-operations and message inspection are not implemented. The module advertises
-**zero application capabilities**. See [compatibility](COMPATIBILITY.md).
+The optional [event worker](docs/protocol.md) forwards native Exim events
+to a local agent with a durable per-server sequence. Rebuild all misc modules
+for the private OBS2 ABI. See [compatibility](COMPATIBILITY.md).
 
 Exim → native C plugin → Exim Observer Protocol → separate observer agent.
 No Go runtime, HTTP service, database, WAL, or central processing runs inside Exim.
@@ -45,10 +45,9 @@ Each binary is specific to the patched Exim build and its generated headers.
 
 `observer_enabled` defaults to false. Configuring it loads the module through Exim's
 native module option mechanism. `observer_events_socket` defaults to
-`/run/exim-observer/events.sock`. When enabled, callbacks attempt a nonblocking
-SOCK_SEQPACKET HELLO/HELLO_ACK handshake using protocol draft 0.1. Failure never
-changes an SMTP result. There is no listener in this milestone: the agent owns the
-event socket, and no control socket is created yet.
+`/run/exim-observer/events.sock`. Set `observer_directory` and provision the
+[event worker](docs/protocol.md) for forwarding. Without a directory, enabled
+callbacks perform only a nonblocking, zero-capability agent handshake.
 
 Native `event_raise` calls notify the module even without event_action. With
 `-d+load`, the module logs native event names only. Existing event_action expansion

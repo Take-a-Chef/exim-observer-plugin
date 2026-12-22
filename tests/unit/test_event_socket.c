@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
 // NOLINTNEXTLINE(bugprone-reserved-identifier): glibc feature-test macro.
-#define _GNU_SOURCE
+#define _GNU_SOURCE 1
 #ifdef NDEBUG
 #error "Unit tests require assertions; remove -DNDEBUG"
 #endif

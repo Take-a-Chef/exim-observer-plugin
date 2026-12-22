@@ -141,6 +141,7 @@ def compile_module(work, output, cc, version, protocol, binary):
         "-Werror",
         "-D_FILE_OFFSET_BITS=64",
         "-DDYNLOOKUP",
+        "-D_GNU_SOURCE=1",
         "-DOBSERVER_EXIM_VERSION=" + EXIM_VERSIONS[version],
     ]
     with (output / "module.log").open("w") as module_log:
@@ -154,6 +155,7 @@ def compile_module(work, output, cc, version, protocol, binary):
                 "-I" + str(protocol / "include"),
                 "-I" + str(protocol / "c/include"),
                 str(ROOT / "src/observer.c"),
+                str(ROOT / "src/service.c"),
                 str(ROOT / "src/event_socket.c"),
                 str(protocol / "c/src/codec.c"),
                 str(protocol / "c/src/validation.c"),

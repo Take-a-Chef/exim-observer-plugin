@@ -1,0 +1,8 @@
+--- a/src/readconf.c
++++ b/src/readconf.c
+@@ -238,4 +238,5 @@
+   { "never_users",              opt_uidlist,     {&never_users} },
+   { "notifier_socket",          opt_stringptr,   {&notifier_socket} },
++  { "observer_directory",      opt_misc_module, {US"observer"} },
+   { "observer_enabled",        opt_misc_module, {US"observer"} },
+   { "observer_events_socket",  opt_misc_module, {US"observer"} },
