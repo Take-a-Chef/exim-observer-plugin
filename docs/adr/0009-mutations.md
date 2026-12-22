@@ -28,3 +28,11 @@ and inode capacity for one file per operation. There is no automatic expiration.
 Deleting a record, rolling back storage or changing directories removes replay
 protection. Monitor the service with a supervisor. Long deliveries can delay
 other commands, and a client disconnect does not cancel an action.
+
+Patch 0013 requires a second option, observer_envelope_changes, for editing
+an address, moving a message or giving up delivery. Restrict addresses to
+a simple qualified subset and let Exim parse tainted values. Never expose
+an arbitrary expansion or command line. The private durable binding includes
+any queue and argument and can contain sensitive addresses. Keep these records
+as an audit trail. The local user is the sole principal. The Exim main log
+records the native outcome. Bounce can generate a new message.

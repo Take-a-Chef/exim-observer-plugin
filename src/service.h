@@ -13,6 +13,7 @@ const exob_field *observer_field(const exob_frame *frame, uint16_t tag);
 bool observer_send(int fd, const exob_frame *frame);
 void observer_submit(const char *path, uid_t uid, const char *name, const char *id,
                      const char *tracking);
-int observer_control_service(const char *directory, bool inspection, bool mutations);
+int observer_control_service(const char *directory, bool inspection, bool mutations, bool changes,
+                             const char *queues);
 int observer_forward(const char *directory, const char *agent);
 #endif

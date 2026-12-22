@@ -272,6 +272,30 @@ static uint16_t inspect_message(reply *out, uint16_t kind, const uschar *id, uin
     if (lstat((const char *)path, &header_stat) < 0 || !S_ISREG(header_stat.st_mode) ||
         spool_read_header(name, kind == EXOB_MSG_MESSAGE_GET_HEADERS, TRUE) != spool_read_OK)
         return EXOB_ERROR_TEMPORARY_ERROR;
+    if (kind == EXOB_MSG_MESSAGE_ENVELOPE) {
+        const uschar *journal = spool_fname(CUS "input", message_subdir, id, CUS "-J");
+        if (lstat((const char *)journal, &header_stat) == 0 || errno != ENOENT)
+            return EXOB_ERROR_MESSAGE_BUSY;
+        if (!sender_address || strpbrk((const char *)sender_address, "\r\n"))
+            return EXOB_ERROR_INVALID_REQUEST;
+        int n = snprintf((char *)out->bytes, sizeof(out->bytes), "%lld\n%s\n",
+                         (long long)received_time.tv_sec, sender_address);
+        if (n < 0 || (size_t)n >= sizeof(out->bytes))
+            return EXOB_ERROR_TEMPORARY_ERROR;
+        size_t used = (size_t)n;
+        for (int i = 0; i < recipients_count; ++i) {
+            const uschar *recipient = recipients_list[i].address;
+            if (strpbrk((const char *)recipient, "\r\n"))
+                return EXOB_ERROR_INVALID_REQUEST;
+            n = snprintf((char *)out->bytes + used, sizeof(out->bytes) - used, "%d%s\n",
+                         tree_search(tree_nonrecipients, recipient) ? 1 : 0, recipient);
+            if (n < 0 || (size_t)n >= sizeof(out->bytes) - used)
+                return EXOB_ERROR_TEMPORARY_ERROR;
+            used += (size_t)n;
+        }
+        add_field(out, EXOB_FIELD_DATA, out->bytes, used);
+        return EXOB_ERROR_OK;
+    }
     if (kind == EXOB_MSG_QUEUE_GET) {
         out->frozen = f.deliver_freeze ? 1 : 0;
         out->number = htobe64((uint64_t)st.st_size - start);
@@ -388,8 +412,50 @@ static uint16_t diagnostics(reply *out) {
     return EXOB_ERROR_OK;
 }
 
-static bool perform_action(uint16_t kind, const uschar *id) {
+static const char *allowed_queues;
+
+static bool named_queue(const char *name) {
+    size_t n = strlen(name);
+    if (!allowed_queues || n == 0 || n > 32 ||
+        strspn(name, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-") != n ||
+        !strcmp(name, "input") || !strcmp(name, "scan") || !strcmp(name, "db") ||
+        !strcmp(name, "msglog") || !strcmp(name, "default"))
+        return false;
+    for (const char *p = allowed_queues; *p;) {
+        size_t len = strcspn(p, ",");
+        if (len == n && !memcmp(name, p, n))
+            return true;
+        p += len;
+        if (*p)
+            ++p;
+    }
+    return false;
+}
+
+static bool perform_action(uint16_t kind, const uschar *id, char *argument) {
     switch (kind) {
+    case EXOB_MSG_MESSAGE_MOVE: {
+        /* queue_action ignores the result of spool_move_message on these releases. */
+        int datafd = spool_open_datafile(id);
+        if (datafd < 0)
+            return false;
+        const uschar *journal = spool_fname(CUS "input", message_subdir, id, CUS "-J");
+        struct stat st;
+        if (lstat((const char *)journal, &st) == 0 || errno != ENOENT)
+            return false;
+        queue_name_dest = (uschar *)argument;
+        return spool_move_message(id, message_subdir, CUS "", CUS "");
+    }
+    case EXOB_MSG_MESSAGE_ADD_RECIPIENT:
+    case EXOB_MSG_MESSAGE_EDIT_SENDER: {
+        const uschar *value = string_copy_taint(CUS argument, GET_TAINTED);
+        return queue_action(
+            id, kind == EXOB_MSG_MESSAGE_ADD_RECIPIENT ? MSG_ADD_RECIPIENT : MSG_EDIT_SENDER,
+            &value, 1, 0);
+    }
+    case EXOB_MSG_MESSAGE_BOUNCE:
+        return deliver_drop_privilege &&
+               deliver_message(id, FALSE, TRUE) == DELIVER_ATTEMPTED_NORMAL;
     case EXOB_MSG_MESSAGE_FREEZE:
         return queue_action(id, MSG_FREEZE, NULL, 0, 0);
     case EXOB_MSG_MESSAGE_THAW:
@@ -411,7 +477,7 @@ static uint16_t replay(int dir, const char *path, const char *binding, size_t le
     if (fd < 0)
         return EXOB_ERROR_TEMPORARY_ERROR;
     struct stat st;
-    char record[64];
+    char record[420];
     ssize_t n = read(fd, record, sizeof(record));
     if (fstat(fd, &st) < 0 || !S_ISREG(st.st_mode) || st.st_uid != geteuid() ||
         (st.st_mode & 0777u) != 0600u || n != st.st_size || n < 1)
@@ -429,8 +495,27 @@ static uint16_t mutate(int dir, int peer, const exob_frame *in, reply *out, cons
     const exob_field *token = observer_field(in, EXOB_FIELD_OPERATION_ID);
     char path[36] = "op-";
     memcpy(path + 3, token->value, 32);
-    char binding[48];
-    int length = snprintf(binding, sizeof(binding), "%u %s\n", (unsigned)in->type, id);
+    char binding[416];
+    char argument[321] = {0};
+    const exob_field *arg = observer_field(in, EXOB_FIELD_ARGUMENT);
+    if (arg) {
+        memcpy(argument, arg->value, arg->length);
+        if (in->type == EXOB_MSG_MESSAGE_MOVE) {
+            if (!strcmp(argument, "default"))
+                argument[0] = 0;
+            else if (!named_queue(argument))
+                return EXOB_ERROR_PERMISSION_DENIED;
+            if (!strcmp(argument, (const char *)queue_name))
+                return EXOB_ERROR_INVALID_REQUEST;
+        } else if (!*argument || !strchr(argument, '@') || strpbrk(argument, "\r\n\t ,<>:;") ||
+                   strspn(
+                       argument,
+                       "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_.+@%=") !=
+                       arg->length)
+            return EXOB_ERROR_INVALID_REQUEST;
+    }
+    int length = snprintf(binding, sizeof(binding), "%u %s%s%s%s%s\n", (unsigned)in->type, id,
+                          *queue_name ? " queue=" : "", queue_name, arg ? " arg=" : "", argument);
     if (length < 1 || (size_t)length >= sizeof(binding))
         return EXOB_ERROR_INTERNAL_ERROR;
     out->frame.fields[out->frame.field_count++] = *token;
@@ -453,7 +538,7 @@ static uint16_t mutate(int dir, int peer, const exob_frame *in, reply *out, cons
         close(peer);
         if (!freopen("/dev/null", "w", stdout))
             _exit(1);
-        _exit(perform_action(in->type, id) ? ACTION_OK : ACTION_FAILED);
+        _exit(perform_action(in->type, id, argument) ? ACTION_OK : ACTION_FAILED);
     }
     int status;
     pid_t done;
@@ -473,6 +558,16 @@ static const struct {
     uint16_t request, response;
     uint64_t gate;
 } commands[] = {
+    {EXOB_MSG_MESSAGE_ENVELOPE, EXOB_MSG_MESSAGE_ENVELOPE_RESPONSE,
+     EXOB_CAP_CONTROL_V1 | EXOB_CAP_ENVELOPE},
+    {EXOB_MSG_MESSAGE_MOVE, EXOB_MSG_MESSAGE_MOVE_RESPONSE,
+     EXOB_CAP_CONTROL_V1 | EXOB_CAP_QUEUE_CONTROL | EXOB_CAP_MOVE},
+    {EXOB_MSG_MESSAGE_ADD_RECIPIENT, EXOB_MSG_MESSAGE_ADD_RECIPIENT_RESPONSE,
+     EXOB_CAP_CONTROL_V1 | EXOB_CAP_QUEUE_CONTROL | EXOB_CAP_ADD_RECIPIENT},
+    {EXOB_MSG_MESSAGE_EDIT_SENDER, EXOB_MSG_MESSAGE_EDIT_SENDER_RESPONSE,
+     EXOB_CAP_CONTROL_V1 | EXOB_CAP_QUEUE_CONTROL | EXOB_CAP_EDIT_SENDER},
+    {EXOB_MSG_MESSAGE_BOUNCE, EXOB_MSG_MESSAGE_BOUNCE_RESPONSE,
+     EXOB_CAP_CONTROL_V1 | EXOB_CAP_QUEUE_CONTROL | EXOB_CAP_BOUNCE},
     {EXOB_MSG_DIAGNOSTICS, EXOB_MSG_DIAGNOSTICS_RESPONSE,
      EXOB_CAP_CONTROL_V1 | EXOB_CAP_DIAGNOSTICS},
     {EXOB_MSG_QUEUE_STATS, EXOB_MSG_QUEUE_STATS_RESPONSE,
@@ -506,6 +601,16 @@ static uint16_t dispatch(int dir, int peer, const exob_frame *in, reply *out, ui
         return EXOB_ERROR_UNSUPPORTED_MESSAGE;
     if ((caps & commands[i].gate) != commands[i].gate)
         return EXOB_ERROR_UNSUPPORTED_CAPABILITY;
+    static char selected[33];
+    const exob_field *q = observer_field(in, EXOB_FIELD_QUEUE_NAME);
+    if (q) {
+        if (!(caps & EXOB_CAP_NAMED_QUEUE))
+            return EXOB_ERROR_UNSUPPORTED_CAPABILITY;
+        memcpy(selected, q->value, q->length);
+        if (!named_queue(selected))
+            return EXOB_ERROR_PERMISSION_DENIED;
+        queue_name = CUS selected;
+    }
     out->frame.type = commands[i].response;
     if (in->type == EXOB_MSG_DIAGNOSTICS)
         return diagnostics(out);
@@ -555,7 +660,8 @@ static void serve(int dir, int peer, uint64_t caps) {
         (void)observer_send(peer, &out.frame);
 }
 
-int observer_control_service(const char *directory, bool inspection, bool mutations) {
+int observer_control_service(const char *directory, bool inspection, bool mutations, bool changes,
+                             const char *queues) {
     int dir = observer_directory(directory);
     if (dir < 0)
         return 1;
@@ -567,13 +673,23 @@ int observer_control_service(const char *directory, bool inspection, bool mutati
         return 1;
     uint64_t caps = EXOB_CAP_CONTROL_V1 | EXOB_CAP_QUEUE_LIST | EXOB_CAP_QUEUE_COUNT |
                     EXOB_CAP_QUEUE_STATS | EXOB_CAP_DIAGNOSTICS;
+    allowed_queues = queues;
+    if (queues && *queues)
+        caps |= EXOB_CAP_NAMED_QUEUE;
     if (mutations) {
+        if (changes) {
+            caps |= EXOB_CAP_ADD_RECIPIENT | EXOB_CAP_EDIT_SENDER;
+            if (queues && *queues)
+                caps |= EXOB_CAP_MOVE;
+            if (deliver_drop_privilege)
+                caps |= EXOB_CAP_BOUNCE;
+        }
         caps |= EXOB_CAP_QUEUE_CONTROL | EXOB_CAP_FREEZE | EXOB_CAP_THAW | EXOB_CAP_REMOVE;
         if (deliver_drop_privilege)
             caps |= EXOB_CAP_RETRY | EXOB_CAP_FORCE_DELIVERY;
     }
     if (inspection) {
-        caps |= EXOB_CAP_MESSAGE_HEADERS | EXOB_CAP_MESSAGE_BODY;
+        caps |= EXOB_CAP_ENVELOPE | EXOB_CAP_MESSAGE_HEADERS | EXOB_CAP_MESSAGE_BODY;
         if (message_logs)
             caps |= EXOB_CAP_MESSAGE_LOG;
     }

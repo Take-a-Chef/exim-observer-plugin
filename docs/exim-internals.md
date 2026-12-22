@@ -247,3 +247,11 @@ and times out after 300 ms. An unavailable notifier reports daemon_up=false,
 which can also mean a disabled notifier. Counts belong to this daemon.
 DIAGNOSTICS includes instance names from routers, transports and auths,
 the Exim version, module ABI, TLS backend and protocol version.
+
+Patch 0013 registers queue options on both versions. Selection sets queue_name
+only in the disposable worker. For moves queue_action discards the return of
+spool_move_message, so acquire the native data lock directly, reject journals,
+set queue_name_dest and check the native move result. Address changes use
+queue_action with MSG_EDIT_SENDER or MSG_ADD_RECIPIENT. Give-up uses
+deliver_message with give_up true. The envelope uses received_time,
+recipients_list and tree_search(tree_nonrecipients) under the data lock.

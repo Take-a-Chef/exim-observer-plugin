@@ -1,0 +1,12 @@
+--- a/src/readconf.c
++++ b/src/readconf.c
+@@ -241,7 +241,9 @@
+   { "observer_directory",      opt_misc_module, {US"observer"} },
+   { "observer_enabled",        opt_misc_module, {US"observer"} },
++  { "observer_envelope_changes",opt_misc_module, {US"observer"} },
+   { "observer_events_socket",  opt_misc_module, {US"observer"} },
+   { "observer_inspection",     opt_misc_module, {US"observer"} },
+   { "observer_mutations",      opt_misc_module, {US"observer"} },
++  { "observer_queues",         opt_misc_module, {US"observer"} },
+   { "observer_tracking",       opt_misc_module, {US"observer"} },
+ #ifndef DISABLE_TLS

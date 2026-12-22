@@ -10,6 +10,8 @@ static uschar *observer_directory_path;
 static BOOL observer_control = FALSE;
 static BOOL observer_inspection = FALSE;
 static BOOL observer_mutations = FALSE;
+static uschar *observer_queues;
+static BOOL observer_envelope_changes = FALSE;
 static BOOL observer_tracking = FALSE;
 static char tracking_id[33];
 static BOOL observer_enabled = FALSE;
@@ -79,7 +81,8 @@ static int observer_service(const uschar *mode) {
         return 1;
     if (observer_control && strcmp((const char *)mode, "Control") == 0)
         return observer_control_service((const char *)observer_directory_path, observer_inspection,
-                                        observer_mutations);
+                                        observer_mutations, observer_envelope_changes,
+                                        (const char *)observer_queues);
     if (strcmp((const char *)mode, "Events") != 0)
         return 1;
     return observer_forward((const char *)observer_directory_path,
@@ -90,9 +93,11 @@ static optionlist observer_options[] = {
     {"observer_control", opt_bool, {&observer_control}},
     {"observer_directory", opt_stringptr, {&observer_directory_path}},
     {"observer_enabled", opt_bool, {&observer_enabled}},
+    {"observer_envelope_changes", opt_bool, {&observer_envelope_changes}},
     {"observer_events_socket", opt_stringptr, {&observer_events_socket}},
     {"observer_inspection", opt_bool, {&observer_inspection}},
     {"observer_mutations", opt_bool, {&observer_mutations}},
+    {"observer_queues", opt_stringptr, {&observer_queues}},
     {"observer_tracking", opt_bool, {&observer_tracking}},
 };
 

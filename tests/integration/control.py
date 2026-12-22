@@ -19,8 +19,12 @@ INSPECT = R.CAP_MESSAGE_HEADERS | R.CAP_MESSAGE_BODY | R.CAP_MESSAGE_LOG
 
 
 def rpc(path, command, mid=None, *, limit=None, cursor=None, offset=None,
-        caps=READ | INSPECT, error=None, request=1, token=None):
+        caps=READ | INSPECT, error=None, request=1, token=None, queue=None, argument=None):
     attrs = {R.FIELD_REQUEST_ID: number(request)}
+    if queue is not None:
+        attrs[R.FIELD_QUEUE_NAME] = queue
+    if argument is not None:
+        attrs[R.FIELD_ARGUMENT] = argument
     if token is not None:
         attrs[R.FIELD_OPERATION_ID] = token
     if mid is not None:
@@ -215,5 +219,42 @@ def check_mutations(exim, out, config, session):
                     for recipient in ("one", "two"):
                         assert (out / "mail" / recipient).read_bytes().count(b"Message-Id: <E" + target + b"@observer.test>") == 1
                 assert rpc(path, "QUEUE_COUNT")[R.FIELD_QUEUE_COUNT] == number(0)
+        finally:
+            cfg.write_text(config)
+
+
+def check_extended(exim,out,config,session):
+    cfg = out / "exim.conf"
+    with tempfile.TemporaryDirectory() as tmp:
+        path = Path(tmp) / "control.sock"
+        base = f"observer_directory = {tmp}\nobserver_control = true\nobserver_mutations = true\n" + config
+        caps = READ | WRITE | R.CAP_ENVELOPE | R.CAP_NAMED_QUEUE | R.CAP_MOVE | R.CAP_ADD_RECIPIENT | R.CAP_EDIT_SENDER | R.CAP_BOUNCE
+        cfg.write_text(base)
+        mid = enqueue(exim,session)
+        def change(name, key, arg=None, **kw):
+            return rpc(path, "MESSAGE_"+name, mid, caps=caps, token=f"{key:032x}".encode(), argument=arg, **kw)
+        try:
+            with worker(out,"Control",path):
+                change("EDIT_SENDER",1,b"one@observer.test",error=R.ERROR_UNSUPPORTED_CAPABILITY)
+                rpc(path,"MESSAGE_ENVELOPE",mid,caps=caps,error=R.ERROR_UNSUPPORTED_CAPABILITY)
+            cfg.write_text(f"exim_path = {out}/exim\nobserver_envelope_changes = true\nobserver_queues = slow\nobserver_inspection = true\n"+base)
+            with worker(out,"Control",path):
+                change("EDIT_SENDER",1,b"one@observer.test")
+                change("EDIT_SENDER",1,b"two@observer.test",error=R.ERROR_INVALID_REQUEST)
+                change("ADD_RECIPIENT",2,b"new@observer.test")
+                info=rpc(path,"MESSAGE_ENVELOPE",mid,caps=caps)[R.FIELD_DATA].splitlines()
+                assert int(info[0])>0 and info[1]==b"one@observer.test" and b"0new@observer.test" in info, info
+                change("MOVE",3,b"..",error=R.ERROR_PERMISSION_DENIED)
+                change("MOVE",3,b"slow")
+                rpc(path,"QUEUE_COUNT",queue=b"slow",caps=READ,error=R.ERROR_UNSUPPORTED_CAPABILITY)
+                rpc(path,"QUEUE_COUNT",queue=b"db",caps=caps,error=R.ERROR_PERMISSION_DENIED)
+                assert rpc(path,"QUEUE_COUNT",queue=b"slow",caps=caps)[R.FIELD_QUEUE_COUNT]==number(1)
+                assert rpc(path,"QUEUE_COUNT")[R.FIELD_QUEUE_COUNT]==number(0)
+                change("MOVE",4,b"default",queue=b"slow")
+                change("REMOVE",5)
+                mid = enqueue(exim, session.replace("sender@example.test", "one@observer.test"))
+                change("BOUNCE",6)
+                assert not list((out/"spool/input").rglob(mid.decode()+"-H"))
+                assert "<= <> R="+mid.decode() in (out/"log/mainlog").read_text()
         finally:
             cfg.write_text(config)

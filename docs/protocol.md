@@ -70,3 +70,13 @@ apply. Success indicates an attempt, with final results in Exim logs and events.
 Use a fresh random 32-character lowercase hexadecimal operation_id per logical
 change. Reuse it across connection failures. Read [ADR 0009](adr/0009-mutations.md)
 for replay, storage and reconciliation requirements.
+
+## Additional queue options
+
+Set observer_queues to an explicit comma-separated list such as slow,bulk.
+Queue names use letters, digits, underscore and hyphen. Reserve default for
+moving back to the main queue. A service does not discover queues from paths.
+MESSAGE_ENVELOPE requires inspection. Its statuses reflect the original
+recipient list and completed tree. An outstanding journal returns busy.
+Enable observer_envelope_changes together with observer_mutations for move,
+add-recipient, edit-sender or bounce. Bounce also requires unprivileged delivery.
