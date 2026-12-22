@@ -3,12 +3,18 @@
 The pinned C codec handles framing, validation and negotiation. Without
 `observer_directory` the module performs only a draft 0.1 HELLO with zero
 capabilities. With a directory, the worker negotiates events and native-events.
-It sends MESSAGE_ACCEPTED with events alone and NATIVE_EVENT only when the agent selects both bits. The event name
-comes from Exim and the Exim ID is optional. No action expansion, address,
-header contents or free-form diagnostic crosses this link.
+It sends MESSAGE_ACCEPTED with events alone and NATIVE_EVENT only when the
+agent selects both bits. The native
+event name comes from Exim and the Exim ID is optional for native events.
+Envelope addresses require the [private audit options](events.md) and a
+receiver that negotiates AUDIT_EVENTS. Keep the WAL and replay store private.
+The event worker never sends message headers or free-form SMTP replies.
 
-The event connection is send-only after HELLO_ACK. Unexpected inbound data,
-including a duplicate ACK, invalidates the session. A later event can reconnect.
+In the default best-effort mode the event connection is send-only after
+HELLO_ACK. Unexpected inbound data invalidates the session. A later event
+can reconnect. With the [write-ahead log](#optional-write-ahead-log) enabled,
+the worker requires DURABLE_EVENTS and waits for an EVENT_ACK matching each
+record before removing it. An unacknowledged record remains pending for replay.
 [ADR 0005](adr/0005-event-worker.md) describes the local transport and counter.
 
 ## Provisioning a new producer
