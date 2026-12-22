@@ -96,7 +96,8 @@ def check_control(exim, out, config, session):
     with tempfile.TemporaryDirectory() as tmp:
         path = Path(tmp) / "control.sock"
         cfg = out / "exim.conf"
-        base = f"observer_directory = {tmp}\n" + config
+        # The default spool-relative notifier exceeds sun_path in long CI checkouts.
+        base = f"observer_directory = {tmp}\nnotifier_socket = {tmp}/notify\n" + config
         cfg.write_text(base)
         exim(["-bObserverControl"], expect_success=False)
         base = "observer_control = true\n" + base
