@@ -17,7 +17,7 @@ capability rejection, oversized ACKs, reconnection after full/partial peer closu
 closed-standard-stream descriptor isolation, preserved
 errno and descriptor reinitialization after fork; ASan/UBSan pass.
 Shared protocol canonical/malformed vectors pass. clang-tidy and cppcheck cover
-the standalone socket component; the Exim-facing module has strict compiler
+the standalone socket and event worker components; the Exim-facing module has strict compiler
 warnings, not a claimed complete Exim static-analysis or sanitizer audit.
 
 ## ABI and patches

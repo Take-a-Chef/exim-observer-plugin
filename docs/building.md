@@ -75,8 +75,8 @@ reference sources remain unchanged.
 
 - `make` / `make build`: full Exim + matching module, default 4.100.2 and GCC.
 - `make exim-4.100.2` and `make exim-4.100.3` build a specific release.
-- `make test`: standalone socket tests, protocol vectors and build-order
-  regressions, no network. The small unit binary is always rebuilt to honor the
+- `make test`: standalone socket and event worker tests, protocol vectors and build-order
+  regressions, no network. The small unit binaries are always rebuilt to honor the
   selected compiler, flags and headers.
 - `make integration`: build the current sources, then run SMTP and actual
   appendfile deliveries. The dependency also orders `make -j build integration`

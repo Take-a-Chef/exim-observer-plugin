@@ -22,14 +22,19 @@ CPPFLAGS := -Isrc -I$(PROTOCOL_ROOT)/include -I$(PROTOCOL_ROOT)/c/include
 CFLAGS ?= -O2 -g
 override CFLAGS += -std=c11 $(WARNINGS)
 PROTOCOL_C := $(PROTOCOL_ROOT)/c/src/codec.c $(PROTOCOL_ROOT)/c/src/validation.c
+SERVICE_C := src/service.c src/event_socket.c
 .PHONY: test unit FORCE integration test-vectors format fmt format-check lint check check-all test-sanitize
 # This small test binary is rebuilt so compiler/flag/header changes cannot reuse it.
 FORCE:
 build/test-event-socket: tests/unit/test_event_socket.c src/event_socket.c src/event_socket.h $(PROTOCOL_C) FORCE
 	mkdir -p build
 	$(CC) $(CPPFLAGS) $(CFLAGS) src/event_socket.c $(PROTOCOL_C) $< -o $@
-unit: build/test-event-socket
+build/test-service: tests/unit/test_service.c $(SERVICE_C) src/service.h src/event_socket.h $(PROTOCOL_C) FORCE
+	mkdir -p build
+	$(CC) -D_GNU_SOURCE=1 $(CPPFLAGS) $(CFLAGS) $(SERVICE_C) $(PROTOCOL_C) $< -o $@
+unit: build/test-event-socket build/test-service
 	./build/test-event-socket
+	./build/test-service
 test: unit test-vectors test-build
 test-vectors: check-protocol
 	$(MAKE) -C $(PROTOCOL_ROOT) test-vectors
@@ -41,8 +46,8 @@ format-check:
 	clang-format --dry-run --Werror src/*.c src/*.h src/compat/*.h tests/unit/*.c
 lint:
 	python3 $(PROTOCOL_ROOT)/tools/check-content.py
-	clang-tidy src/event_socket.c src/service.c tests/unit/test_event_socket.c -- -D_GNU_SOURCE=1 $(CPPFLAGS) -std=c11
-	cppcheck --enable=warning,style,performance,portability --error-exitcode=1 --std=c11 --suppress=missingIncludeSystem -D_GNU_SOURCE=1 $(CPPFLAGS) src/event_socket.c src/service.c tests/unit/test_event_socket.c
+	clang-tidy src/event_socket.c src/service.c tests/unit/*.c -- -D_GNU_SOURCE=1 $(CPPFLAGS) -std=c11
+	cppcheck --enable=warning,style,performance,portability --error-exitcode=1 --std=c11 --suppress=missingIncludeSystem -D_GNU_SOURCE=1 $(CPPFLAGS) src/event_socket.c src/service.c tests/unit/*.c
 check: check-protocol format-check lint test patch-apply
 check-all: check
 	$(MAKE) test-compilers
@@ -58,6 +63,8 @@ test-sanitize:
 	mkdir -p build
 	clang $(CPPFLAGS) -std=c11 $(WARNINGS) -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer src/event_socket.c $(PROTOCOL_C) tests/unit/test_event_socket.c -o build/test-sanitize
 	./build/test-sanitize
+	clang -D_GNU_SOURCE=1 $(CPPFLAGS) -std=c11 $(WARNINGS) -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer $(SERVICE_C) $(PROTOCOL_C) tests/unit/test_service.c -o build/test-sanitize-service
+	./build/test-sanitize-service
 
 .PHONY: check-protocol fetch-sources
 check-protocol:
@@ -76,7 +83,6 @@ test-build:
 test-tls: tls-openssl tls-gnutls
 tls-openssl tls-gnutls: tls-%: check-protocol
 	python3 scripts/build-exim.py --version $(EXIM_VERSION) --cc gcc --source-root $(EXIM_SOURCE_ROOT) --protocol-root $(PROTOCOL_ROOT) --tls $*
-	PROTOCOL_ROOT=$(PROTOCOL_ROOT) python3 tests/integration/tls.py $(EXIM_VERSION)-gcc-$*
 	PROTOCOL_ROOT=$(PROTOCOL_ROOT) python3 tests/integration/tls.py $(EXIM_VERSION)-gcc-$*
 
 .PHONY: pin

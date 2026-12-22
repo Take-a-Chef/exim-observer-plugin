@@ -165,17 +165,26 @@ static bool read_counter(int dir, uint64_t *seq) {
     return true;
 }
 
+/* Replace name atomically through temp. A failed write removes only the file created
+ * here, so a full disk cannot block later attempts. A crash still leaves temp behind. */
+static bool publish_file(int dir, const char *temp, const char *name, const void *data, size_t size,
+                         bool durable) {
+    int fd = openat(dir, temp, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC | O_NOFOLLOW, 0600);
+    if (fd < 0)
+        return false;
+    bool ok = write(fd, data, size) == (ssize_t)size && (!durable || fsync(fd) == 0);
+    if (close(fd) != 0 || !ok || renameat(dir, temp, dir, name) != 0) {
+        (void)unlinkat(dir, temp, 0);
+        return false;
+    }
+    return !durable || fsync(dir) == 0;
+}
+
 /* Publish the high-water mark before sending. A crash may leave a gap, never a reuse. */
 static bool reserve(int dir, uint64_t seq) {
     char buf[32];
     int n = snprintf(buf, sizeof(buf), "%" PRIu64 "\n", seq);
-    int fd =
-        openat(dir, "sequence.new", O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC | O_NOFOLLOW, 0600);
-    if (fd < 0)
-        return false;
-    bool ok = n > 0 && write(fd, buf, (size_t)n) == n && fsync(fd) == 0;
-    return close(fd) == 0 && ok && renameat(dir, "sequence.new", dir, "sequence") == 0 &&
-           fsync(dir) == 0;
+    return n > 0 && publish_file(dir, "sequence.new", "sequence", buf, (size_t)n, true);
 }
 
 static bool negotiate(observer_event_socket *state, const char *agent) {
@@ -246,11 +255,7 @@ static bool persist(int dir, backlog *pending, const exob_frame *frame) {
         return false;
     char path[32];
     (void)snprintf(path, sizeof(path), "wal-%020" PRIu64, frame->sequence);
-    int fd = openat(dir, "wal.new", O_WRONLY | O_EXCL | O_CREAT | O_NOFOLLOW | O_CLOEXEC, 0600);
-    if (fd < 0)
-        return false;
-    bool ok = write(fd, bytes, n) == (ssize_t)n && fsync(fd) == 0;
-    if (close(fd) != 0 || !ok || renameat(dir, "wal.new", dir, path) < 0 || fsync(dir) < 0)
+    if (!publish_file(dir, "wal.new", path, bytes, n, true))
         return false;
     pending->ids[(pending->head + pending->count) % WAL_LIMIT] = frame->sequence;
     ++pending->count;
@@ -320,14 +325,8 @@ static void report_backlog(int dir, const backlog *pending) {
     char status[96];
     int n = snprintf(status, sizeof(status), "%zu %" PRIu64 " %lld\n", pending->count,
                      pending->dropped, (long long)time(NULL));
-    int fd = openat(dir, "events.tmp",
-                    O_WRONLY | O_CREAT | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK | O_EXCL, 0600);
-    if (fd < 0)
-        return;
-    bool ok = n > 0 && write(fd, status, (size_t)n) == n;
-    close(fd);
-    if (ok)
-        (void)renameat(dir, "events.tmp", dir, "events.status");
+    if (n > 0)
+        (void)publish_file(dir, "events.tmp", "events.status", status, (size_t)n, false);
 }
 
 int observer_forward(const char *directory, const char *agent, bool durable) {

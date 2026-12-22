@@ -50,6 +50,9 @@ Software version and wire-protocol version are independent. All work is experime
 
 ### Fixed
 
+- Remove the worker's own temporary file when a write fails. A full disk no longer
+  freezes `events.status` or stops the worker again after space returns.
+
 - Reject duplicate acknowledgements on a negotiated event socket and reconnect.
 
 - Exim 4.100.3 prints the line number as an integer in the store range diagnostic.

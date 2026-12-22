@@ -33,7 +33,9 @@ Run the matching patched binary as the Exim user with `-bObserverEvents` and
 no other arguments. It owns `submit.sock`. A stale socket is replaced only
 under the exclusive service lock. If a crash leaves `sequence.new`, stop the
 worker and verify the authoritative sequence file before removing that unused
-temporary file. Never reset the sequence to repair a failed start.
+temporary file. Never reset the sequence to repair a failed start. A failed
+write, such as on a full disk, stops the worker after it removes its own
+temporary file. Free space and restart it.
 
 Use a supervisor and monitor worker exits, disk space and sequence gaps.
 A slow or missing agent can cause loss. SMTP and delivery continue normally.
