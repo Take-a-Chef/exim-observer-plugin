@@ -14,6 +14,6 @@ bool observer_send(int fd, const exob_frame *frame);
 bool observer_submit(const char *path, uid_t uid, const char *name, const char *id,
                      const char *tracking, const char *details, const char *audit);
 int observer_control_service(const char *directory, bool inspection, bool mutations, bool changes,
-                             const char *queues);
+                             bool pending, const char *queues);
 int observer_forward(const char *directory, const char *agent, bool durable);
 #endif

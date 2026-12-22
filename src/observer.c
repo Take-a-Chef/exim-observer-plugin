@@ -411,6 +411,8 @@ static int observer_service(const uschar *mode) {
     if (observer_control && strcmp((const char *)mode, "Control") == 0)
         return observer_control_service((const char *)observer_directory_path, observer_inspection,
                                         observer_mutations, observer_envelope_changes,
+                                        observer_wal && observer_audit && observer_audit_envelope &&
+                                            observer_audit_queue,
                                         (const char *)observer_queues);
     if (strcmp((const char *)mode, "Events") != 0)
         return 1;

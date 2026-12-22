@@ -272,7 +272,7 @@ static uint16_t inspect_message(reply *out, uint16_t kind, const uschar *id, uin
     if (lstat((const char *)path, &header_stat) < 0 || !S_ISREG(header_stat.st_mode) ||
         spool_read_header(name, kind == EXOB_MSG_MESSAGE_GET_HEADERS, TRUE) != spool_read_OK)
         return EXOB_ERROR_TEMPORARY_ERROR;
-    if (kind == EXOB_MSG_MESSAGE_ENVELOPE) {
+    if (kind == EXOB_MSG_MESSAGE_ENVELOPE || kind == EXOB_MSG_QUEUE_PENDING) {
         const uschar *journal = spool_fname(CUS "input", message_subdir, id, CUS "-J");
         if (lstat((const char *)journal, &header_stat) == 0 || errno != ENOENT)
             return EXOB_ERROR_MESSAGE_BUSY;
@@ -287,16 +287,20 @@ static uint16_t inspect_message(reply *out, uint16_t kind, const uschar *id, uin
             const uschar *recipient = recipients_list[i].address;
             if (strpbrk((const char *)recipient, "\r\n"))
                 return EXOB_ERROR_INVALID_REQUEST;
+            bool done = tree_search(tree_nonrecipients, recipient) != NULL;
+            if (kind == EXOB_MSG_QUEUE_PENDING && done)
+                continue;
             n = snprintf((char *)out->bytes + used, sizeof(out->bytes) - used, "%d%s\n",
-                         tree_search(tree_nonrecipients, recipient) ? 1 : 0, recipient);
+                         done ? 1 : 0, recipient);
             if (n < 0 || (size_t)n >= sizeof(out->bytes) - used)
                 return EXOB_ERROR_TEMPORARY_ERROR;
             used += (size_t)n;
         }
         add_field(out, EXOB_FIELD_DATA, out->bytes, used);
-        return EXOB_ERROR_OK;
+        if (kind == EXOB_MSG_MESSAGE_ENVELOPE)
+            return EXOB_ERROR_OK;
     }
-    if (kind == EXOB_MSG_QUEUE_GET) {
+    if (kind == EXOB_MSG_QUEUE_GET || kind == EXOB_MSG_QUEUE_PENDING) {
         out->frozen = f.deliver_freeze ? 1 : 0;
         out->number = htobe64((uint64_t)st.st_size - start);
         add_field(out, EXOB_FIELD_FROZEN, &out->frozen, 1);
@@ -571,6 +575,8 @@ static const struct {
      EXOB_CAP_CONTROL_V1 | EXOB_CAP_DIAGNOSTICS},
     {EXOB_MSG_QUEUE_STATS, EXOB_MSG_QUEUE_STATS_RESPONSE,
      EXOB_CAP_CONTROL_V1 | EXOB_CAP_QUEUE_STATS},
+    {EXOB_MSG_QUEUE_PENDING, EXOB_MSG_QUEUE_PENDING_RESPONSE,
+     EXOB_CAP_CONTROL_V1 | EXOB_CAP_QUEUE_PENDING},
     {EXOB_MSG_QUEUE_COUNT, EXOB_MSG_QUEUE_COUNT_RESPONSE, EXOB_CAP_QUEUE_COUNT},
     {EXOB_MSG_QUEUE_LIST, EXOB_MSG_QUEUE_LIST_RESPONSE, EXOB_CAP_CONTROL_V1 | EXOB_CAP_QUEUE_LIST},
     {EXOB_MSG_QUEUE_GET, EXOB_MSG_QUEUE_GET_RESPONSE, EXOB_CAP_CONTROL_V1 | EXOB_CAP_QUEUE_LIST},
@@ -660,7 +666,7 @@ static void serve(int dir, int peer, uint64_t caps) {
 }
 
 int observer_control_service(const char *directory, bool inspection, bool mutations, bool changes,
-                             const char *queues) {
+                             bool pending, const char *queues) {
     int dir = observer_directory(directory);
     if (dir < 0)
         return 1;
@@ -672,6 +678,8 @@ int observer_control_service(const char *directory, bool inspection, bool mutati
         return 1;
     uint64_t caps = EXOB_CAP_CONTROL_V1 | EXOB_CAP_QUEUE_LIST | EXOB_CAP_QUEUE_COUNT |
                     EXOB_CAP_QUEUE_STATS | EXOB_CAP_DIAGNOSTICS;
+    if (pending)
+        caps |= EXOB_CAP_QUEUE_PENDING;
     allowed_queues = queues;
     if (queues && *queues)
         caps |= EXOB_CAP_NAMED_QUEUE;

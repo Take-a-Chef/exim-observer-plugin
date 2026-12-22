@@ -134,6 +134,22 @@ def check_control(exim, out, config, session):
                 with data.open("r+b") as locked:
                     fcntl.lockf(locked, fcntl.LOCK_EX | fcntl.LOCK_NB)
                     rpc(path, "QUEUE_GET", mid, error=R.ERROR_MESSAGE_BUSY)
+                rpc(path, "QUEUE_PENDING", mid, caps=READ | R.CAP_QUEUE_PENDING,
+                    error=R.ERROR_UNSUPPORTED_CAPABILITY)
+            cfg.write_text("observer_audit = true\nobserver_audit_queue = true\n"
+                           "observer_audit_envelope = true\nobserver_wal = true\n" + base)
+            with worker(out, "Control", path):
+                caps = READ | R.CAP_QUEUE_PENDING
+                info = rpc(path, "QUEUE_PENDING", mid, caps=caps)
+                assert info[R.FIELD_DATA].splitlines()[1:] == [
+                    b"sender@example.test", b"0one@observer.test", b"0two@observer.test"], info
+                assert info[R.FIELD_FROZEN] == b"\0" and info[R.FIELD_BODY_SIZE] == number(6)
+                rpc(path, "MESSAGE_GET_BODY", mid, limit=1, offset=0,
+                    error=R.ERROR_UNSUPPORTED_CAPABILITY)
+                rpc(path, "QUEUE_PENDING", mid, caps=READ, error=R.ERROR_UNSUPPORTED_CAPABILITY)
+                exim(["-Mmd", mid.decode(), "one@observer.test"])
+                info = rpc(path, "QUEUE_PENDING", mid, caps=caps)
+                assert info[R.FIELD_DATA].splitlines()[2:] == [b"0two@observer.test"], info
             cfg.write_text("observer_inspection = true\n" + base)
             with worker(out, "Control", path):
                 rpc(path, "MESSAGE_GET_BODY", mid, offset=0, limit=32769, error=R.ERROR_INVALID_REQUEST)
