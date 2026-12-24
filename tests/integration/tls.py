@@ -53,17 +53,22 @@ tls_privatekey = {key}
 tls_verify_certificates = {cert}
 tls_verify_hosts = *
 """ + integration_config(out))
-        session = SESSION.replace("Subject:", "Message-ID: <correlate@example.test>\r\nSubject:")
-        subprocess.run([out / "exim", "-bs", "-odq"], input=session.encode(),
-                       stdout=subprocess.PIPE, stderr=log, check=True)
-        while True:
-            with capture.accept()[0] as event:
-                _, _, fields = receive(event)
-                if fields[R.FIELD_NATIVE_NAME] == b"msg:accepted":
-                    expected = hashlib.sha256(b"correlate@example.test").hexdigest().encode()
-                    assert b"mid_sha256=" + expected in fields[R.FIELD_DETAILS], fields
-                    assert b"correlate@" not in b"".join(fields.values())
-                    break
+        for message_id in ("correlate@example.test", "@missing-local.test", "correlate@"):
+            session = SESSION.replace("Subject:", f"Message-ID: <{message_id}>\r\nSubject:")
+            subprocess.run([out / "exim", "-bs", "-odq"], input=session.encode(),
+                           stdout=subprocess.PIPE, stderr=log, check=True)
+            while True:
+                with capture.accept()[0] as event:
+                    _, _, fields = receive(event)
+                    if fields[R.FIELD_NATIVE_NAME] == b"msg:accepted":
+                        break
+            if message_id == "correlate@example.test":
+                expected = hashlib.sha256(message_id.encode()).hexdigest().encode()
+                assert b"mid_sha256=" + expected in fields[R.FIELD_DETAILS], fields
+            else:
+                assert b"mid_sha256=" not in fields[R.FIELD_DETAILS], message_id
+            assert message_id.encode() not in b"".join(fields.values())
+            assert b"correlate@" not in b"".join(fields.values())
         ctx = ssl.create_default_context(cafile=cert)
         ctx.load_cert_chain(cert, key)
         with socket.socket() as listener:

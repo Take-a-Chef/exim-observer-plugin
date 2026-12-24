@@ -111,7 +111,8 @@ static void append_message_digest(char *buf, size_t cap) {
             start++;
         }
         size_t len = (size_t)(start - id);
-        if (start == end || !memchr(id, '@', len))
+        /* Match the report parser's requirement for a nonempty ID on both sides. */
+        if (start == end || len < 3 || !memchr(id + 1, '@', len - 2))
             return;
         unsigned char digest[32];
 #ifdef SHA_OPENSSL
