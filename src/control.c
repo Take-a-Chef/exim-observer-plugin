@@ -250,6 +250,13 @@ static size_t read_headers(uint8_t *buf, uint64_t offset, size_t limit) {
     return used;
 }
 
+/* The data lock protects the spool files, but a pending journal can supersede -H. */
+static bool journal_absent(const uschar *id) {
+    const uschar *journal = spool_fname(CUS "input", message_subdir, id, CUS "-J");
+    struct stat st;
+    return lstat((const char *)journal, &st) < 0 && errno == ENOENT;
+}
+
 /* Each request owns a fresh process. Keep the data lock through the response. */
 static uint16_t inspect_message(reply *out, uint16_t kind, const uschar *id, uint64_t offset,
                                 uint64_t limit) {
@@ -273,8 +280,7 @@ static uint16_t inspect_message(reply *out, uint16_t kind, const uschar *id, uin
         spool_read_header(name, kind == EXOB_MSG_MESSAGE_GET_HEADERS, TRUE) != spool_read_OK)
         return EXOB_ERROR_TEMPORARY_ERROR;
     if (kind == EXOB_MSG_MESSAGE_ENVELOPE || kind == EXOB_MSG_QUEUE_PENDING) {
-        const uschar *journal = spool_fname(CUS "input", message_subdir, id, CUS "-J");
-        if (lstat((const char *)journal, &header_stat) == 0 || errno != ENOENT)
+        if (!journal_absent(id))
             return EXOB_ERROR_MESSAGE_BUSY;
         if (!sender_address || strpbrk((const char *)sender_address, "\r\n"))
             return EXOB_ERROR_INVALID_REQUEST;
@@ -439,12 +445,7 @@ static bool perform_action(uint16_t kind, const uschar *id, char *argument) {
     switch (kind) {
     case EXOB_MSG_MESSAGE_MOVE: {
         /* queue_action ignores the result of spool_move_message on these releases. */
-        int datafd = spool_open_datafile(id);
-        if (datafd < 0)
-            return false;
-        const uschar *journal = spool_fname(CUS "input", message_subdir, id, CUS "-J");
-        struct stat st;
-        if (lstat((const char *)journal, &st) == 0 || errno != ENOENT)
+        if (spool_open_datafile(id) < 0 || !journal_absent(id))
             return false;
         queue_name_dest = (uschar *)argument;
         return spool_move_message(id, message_subdir, CUS "", CUS "");
