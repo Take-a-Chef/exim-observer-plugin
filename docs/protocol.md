@@ -56,7 +56,7 @@ Set `observer_enabled = true`, `observer_control = true` and an absolute
 `observer_directory` as above. Start `exim -bObserverControl` as the Exim
 account. This service owns control.sock and control.lock. It can run without
 the event worker or its sequence files. Send one HELLO then one command per
-SEQPACKET connection, using the pinned [control contract](https://github.com/Take-a-Chef/exim-observer-protocol/blob/bdbc1c4fed48166a2775b50349027dc9bc182d77/docs/control.md).
+SEQPACKET connection, using the pinned [control contract](https://github.com/Take-a-Chef/exim-observer-protocol/blob/4cdbc9ed3deccc77db5a048ff9b2d8683679763e/docs/control.md).
 
 The service exposes count, lexical pages of up to 128 IDs and single-message
 frozen state and body size on the default queue. Each page rescans the queue.

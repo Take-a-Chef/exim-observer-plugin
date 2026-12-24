@@ -1,6 +1,6 @@
 {
   "repository": "https://github.com/Take-a-Chef/exim-observer-protocol",
-  "revision": "bdbc1c4fed48166a2775b50349027dc9bc182d77",
+  "revision": "4cdbc9ed3deccc77db5a048ff9b2d8683679763e",
   "wire_version": "0.1",
   "status": "experimental"
 }
