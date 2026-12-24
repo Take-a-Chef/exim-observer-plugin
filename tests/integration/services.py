@@ -194,11 +194,14 @@ def check_rejection(out, root, local, agent):
         wait(following.is_file)
         original = record.read_bytes()
         exchange(2, error(R.ERROR_TEMPORARY_ERROR))
-        exchange(2, error(R.ERROR_INVALID_REQUEST))
+        # A full-length diagnostic must not turn a permanent rejection into a retry.
+        exchange(2, packet(R.MSG_ERROR, {
+            R.FIELD_ERROR_CODE: struct.pack("!H", R.ERROR_INVALID_REQUEST),
+            R.FIELD_ERROR_TEXT: b"x" * 1024}))
         wait(aside.is_file)
         assert aside.read_bytes() == original and not record.exists()
         exchange(3, packet(R.MSG_EVENT_ACK, {
-            R.FIELD_SERVER_ID: b"mx-test", R.FIELD_ACK_SEQUENCE: number(3)}))
+            R.FIELD_SERVER_ID: b"mx-test", R.FIELD_ACK_SEQUENCE: number(3), 100: b"x" * 512}))
         wait(lambda: not following.exists() and rejected() == 1)
     for index in range(1023):
         (root / f"rejected-{index + 10:020}").touch()

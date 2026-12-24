@@ -268,7 +268,7 @@ static bool persist(int dir, backlog *pending, const exob_frame *frame) {
 typedef enum { REPLY_NONE, REPLY_ACCEPTED, REPLY_REJECTED } event_reply;
 
 static event_reply read_reply(int peer, const char *server, uint64_t seq) {
-    uint8_t buf[512];
+    uint8_t buf[EXOB_HEADER_SIZE + EXOB_MAX_PAYLOAD];
     ssize_t n =
         observer_readable(peer, 1000) ? recv(peer, buf, sizeof(buf), MSG_TRUNC | MSG_DONTWAIT) : -1;
     exob_frame ack;
