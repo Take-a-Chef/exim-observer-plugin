@@ -8,7 +8,7 @@ uses the host Exim/spool. C11 is used for the plugin; Exim itself uses GNU C11.
 
 Required: Python >=3.12, GNU make, patch, GCC, Clang, libc development headers,
 libgdbm development files, and PCRE2 development files including pcre2-config.
-Shared protocol C/Go vector tests also require Go 1.27.x; the plugin itself remains
+Shared protocol C/Go vector tests also require Go 1.27.x (minimum 1.27.5). The plugin itself remains
 native C. Checks additionally require clang-format **18.1.8**, clang-tidy, cppcheck, and
 PyYAML for the protocol's registry/vector tooling. No C runtime dependencies are
 added beyond libc and Exim's native dynamic-loader mechanism.
@@ -21,8 +21,19 @@ not implied by local test results. Inspect tool versions with `gcc --version`,
 
 The Makefile recognizes explicitly installed tools under the sibling protocol's
 `.tools/venv/bin` and `.tools/bin`. It does not install them. For a clean Ubuntu
-setup, install build-essential, clang, clang-format-18, clang-tidy, cppcheck,
-libgdbm-dev, libpcre2-dev and python3-yaml; select clang-format-18 on PATH.
+setup, install build-essential, clang, clang-tidy, cppcheck, libgdbm-dev,
+libpcre2-dev and python3-venv. To use the exact formatter and PyYAML versions
+from CI, run these commands from the plugin checkout before the checks.
+
+```sh
+python3 -m venv .tools/venv
+.tools/venv/bin/python -m pip install -r ../exim-observer-protocol/tools/requirements.txt
+export PATH="$PWD/.tools/venv/bin:$PATH"
+clang-format --version
+```
+
+The Makefile prepends the sibling tool directories. Check for an older
+formatter there if the version used by Make differs from the shell.
 
 ## Dependency and sources
 

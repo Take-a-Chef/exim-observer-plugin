@@ -37,8 +37,9 @@ make test-sanitize        # standalone ASan + UBSan
 ```
 
 Ordinary builds and tests do not download anything. For a new developer/CI source
-cache, explicitly run `make fetch-sources EXIM_SOURCE_ROOT=.tools`. Archives and
-complete extracted manifests are verified before use. Supplied references are
+cache, run `export EXIM_SOURCE_ROOT=.tools` and then `make fetch-sources`.
+Keep the variable set for the build and verification commands above.
+Archives and complete extracted manifests are verified before use. Supplied references are
 never modified; patches apply to disposable copies.
 
 The native loader requires `observer_miscmod.so`, exporting
