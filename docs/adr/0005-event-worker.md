@@ -11,14 +11,15 @@ Short-lived Exim processes cannot wait for negotiation or synchronize a durable
 counter. They send one bounded LOCAL_OBSERVATION over a fresh local Unix
 SEQPACKET socket. A nonblocking connect, peer verification or send failure
 drops that observation. No queue, file write or retry runs in the callback.
-The worker checks SO_PEERCRED in both directions. All participants must run
-under the Exim UID. This is a single-UID trust domain.
+The worker and agent check SO_PEERCRED and use the Exim UID. The private
+submit.sock also accepts submissions from UID 0 because a delivery process
+can still have elevated privileges. This exception applies only to submissions.
 
 One worker exclusively locks the private directory and reads a provisioned
 server_id and sequence. Before each event it writes the next high-water mark to
 a new file, fsyncs, renames and fsyncs the directory. It exits on persistence
-failure or exhaustion. The agent may receive gaps. There is no replay buffer,
-delivery guarantee or acknowledgement of individual events. A second worker
+failure or exhaustion. The agent may receive gaps. In the default best-effort mode
+there is no replay buffer or acknowledgement of individual events. A second worker
 cannot allocate from the same directory. Never share an ID across directories,
 restore old counter values or reuse an identity after losing state.
 

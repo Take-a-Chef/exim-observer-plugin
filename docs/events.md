@@ -60,7 +60,8 @@ No credential, user name, recipient address or free-form SMTP text is added.
 ## Optional private audit
 
 Set observer_audit and observer_wal together only after deploying an agent
-with a private audit file. Enable observer_audit_envelope for full envelope
+with private event storage and an audit output (JSONL or direct Loki audit export).
+Enable observer_audit_envelope for full envelope
 addresses, observer_audit_delivery for recipient outcomes, observer_audit_smtp
 for SMTP status and rejection metadata, and observer_audit_queue for lifecycle
 events. The first accepted recipient shares the acceptance event. Each further
@@ -93,7 +94,7 @@ compatible until all pending records have drained.
 The worker accepts reports only when observer_enabled, observer_wal,
 observer_audit, observer_audit_envelope and observer_audit_reports are
 enabled. The last option defaults to false. Restart the events worker
-after changing it. The submission socket is private to the worker UID.
+after changing it. The same submit.sock credential rules apply to reports and native events.
 
 Use a separate unseen router before the normal delivery router, scoped to
 dedicated local mailboxes with a trusted ingress policy. The following

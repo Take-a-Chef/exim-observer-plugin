@@ -7,7 +7,9 @@ are required. The enclosing NOT_TRIED guard excludes cutthrough. DATA
 rejections, failed writes and revoked acceptance leave no eligible ID.
 An ACL fake rejection can still leave Exim responsible for delivery.
 
-The worker must have negotiated events and received an Exim ID before
-allocating an identity. It sends exactly one MESSAGE_ACCEPTED per accepted
-submission, without free-form sender data. Submission and forwarding are
-best effort. As with other events, restart or backpressure can cause gaps.
+The worker requires an Exim ID and allocates one MESSAGE_ACCEPTED identity
+per accepted submission. By default it negotiates events before allocation.
+With the [WAL](../protocol.md#optional-write-ahead-log) it can persist the
+event offline and replay the same identity until acknowledged. Submission
+to the worker remains best effort. [Private audit](../events.md#optional-private-audit)
+can include envelope addresses when explicitly enabled.

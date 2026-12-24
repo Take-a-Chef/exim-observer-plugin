@@ -14,7 +14,8 @@ In the default best-effort mode the event connection is send-only after
 HELLO_ACK. Unexpected inbound data invalidates the session. A later event
 can reconnect. With the [write-ahead log](#optional-write-ahead-log) enabled,
 the worker requires DURABLE_EVENTS and waits for an EVENT_ACK matching each
-record before removing it. An unacknowledged record remains pending for replay.
+record before removing it. A permanent rejection moves a record to the
+rejected set when space permits. Other unacknowledged records stay pending.
 [ADR 0005](adr/0005-event-worker.md) describes the local transport and counter.
 
 ## Provisioning a new producer
@@ -82,8 +83,10 @@ for replay, storage and reconciliation requirements.
 ## Additional queue options
 
 Set observer_queues to an explicit comma-separated list such as slow,bulk.
-Queue names use letters, digits, underscore and hyphen. Reserve default for
-moving back to the main queue. A service does not discover queues from paths.
+Queue names use 1–32 ASCII letters, digits, underscores or hyphens.
+Use no spaces around commas. The names input, scan, db and msglog are
+reserved for spool directories. Use default only as a move destination
+to return to the main queue. A service does not discover queues from paths.
 MESSAGE_ENVELOPE requires inspection. Its statuses reflect the original
 recipient list and completed tree. An outstanding journal returns busy.
 Enable observer_envelope_changes together with observer_mutations for move,
