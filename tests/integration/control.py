@@ -129,12 +129,13 @@ def check_control(exim, out, config, session):
                 rpc(path, "QUEUE_GET", b"..", error=R.ERROR_INVALID_MESSAGE_ID)
                 rpc(path, "QUEUE_GET", b"aaaaaa-bbbbbb-cc", error=R.ERROR_MESSAGE_NOT_FOUND)
                 rpc(path, "MESSAGE_GET_BODY", mid, limit=1, offset=0, error=R.ERROR_UNSUPPORTED_CAPABILITY)
-                meta = rpc(path, "QUEUE_GET", mid)
-                assert meta[R.FIELD_FROZEN] == b"\0" and meta[R.FIELD_BODY_SIZE] == number(6), meta
+                # A successful QUEUE_GET keeps the data lock until its child exits.
                 data = next((out / "spool/input").rglob(mid.decode() + "-D"))
                 with data.open("r+b") as locked:
                     fcntl.lockf(locked, fcntl.LOCK_EX | fcntl.LOCK_NB)
                     rpc(path, "QUEUE_GET", mid, error=R.ERROR_MESSAGE_BUSY)
+                meta = rpc(path, "QUEUE_GET", mid)
+                assert meta[R.FIELD_FROZEN] == b"\0" and meta[R.FIELD_BODY_SIZE] == number(6), meta
                 rpc(path, "QUEUE_PENDING", mid, caps=READ | R.CAP_QUEUE_PENDING,
                     error=R.ERROR_UNSUPPORTED_CAPABILITY)
             cfg.write_text("observer_audit = true\nobserver_audit_queue = true\n"
