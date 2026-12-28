@@ -168,13 +168,6 @@ def compile_module(work, output, cc, version, binary):
         )
 
 
-def install_artifacts(binary, output):
-    shutil.copy2(binary, output / "exim")
-    alias = output / "exim-observer.so"
-    alias.unlink(missing_ok=True)
-    alias.symlink_to("modules/observer_miscmod.so")
-
-
 def main():
     a = parse_args()
     if os.getuid() == 0 and not a.patch_only:
@@ -200,7 +193,7 @@ def main():
                 write_local_makefile(work, output, a.cc, a.tls)
                 binary = compile_exim(work, log)
                 compile_module(work, output, a.cc, a.version, binary)
-                install_artifacts(binary, output)
+                shutil.copy2(binary, output / "exim")
         finally:
             verify_sources(source, a.version)
     print(

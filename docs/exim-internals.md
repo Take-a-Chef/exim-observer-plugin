@@ -34,9 +34,8 @@ Observer does not retain Exim's header buffers or use its store allocator.
 | Debug and log | src/macros.h, src/local_scan.h:215 | Exim uses DEBUG(any) and log_write(int flags, format, ...). Observer uses the const-safe is_debug call. |
 
 The required loader filename is **observer_miscmod.so**, with exported descriptor
-**observer_module_info**. An exim-observer.so artifact can be an alias, but Exim
-will not load that name merely because it exists. Modules must be built against
-the headers/configuration of their target Exim. No universal .so is promised.
+**observer_module_info**. Modules must be built against the headers/configuration of
+their target Exim. No universal .so is promised.
 
 ## Native events and call-site guards
 

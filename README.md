@@ -41,7 +41,7 @@ Archives and complete extracted manifests are verified before use. Supplied refe
 never modified; patches apply to disposable copies.
 
 The native loader requires `observer_miscmod.so`, exporting
-`observer_module_info`. `build/<version>-<compiler>/exim-observer.so` is an alias.
+`observer_module_info`. The build leaves it in `build/<version>-<compiler>/modules`.
 Each binary is specific to the patched Exim build and its generated headers.
 
 ## Current behavior
