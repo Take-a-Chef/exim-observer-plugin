@@ -65,5 +65,3 @@ The API allocates no memory; decoded values borrow caller-owned input buffers.
 adapts shared JSON semantics for C tests only. JSON companions provide
 language-neutral semantic expectations, including malformed inputs, for this codec
 and for implementations in other repositories. These decisions are recorded in the ADRs.
-
-Licensed under [Apache-2.0](LICENSE).

@@ -66,3 +66,8 @@ scope and the optional mutual TLS tests.
 - [Exim Observer](https://github.com/Take-a-Chef/exim-observer)
 
 Python is used only for build/test tooling. Runtime plugin and codec code are C.
+
+## License
+
+The whole repository, including the protocol specification, its codec and its test
+vectors, is licensed under GPL-2.0-or-later. See [LICENSE](LICENSE).

@@ -31,3 +31,7 @@ commit here. Since then the specification, codec, registries and vectors live in
 commit. The boundary does not change: that directory holds no Exim, transport or
 collector code, and implementations in other repositories use the same registries
 and vectors. The Go codec moved to the collector, its only user.
+
+The import also joins the licenses. The protocol was published under Apache-2.0 and
+continues here under the plugin's GPL-2.0-or-later. Earlier revisions of the
+separate repository keep their license.

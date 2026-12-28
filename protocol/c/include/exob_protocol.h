@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 #ifndef EXOB_PROTOCOL_INTERNAL_H
 #define EXOB_PROTOCOL_INTERNAL_H
 /* Internal conveniences; consumers need only include/exim_observer_protocol.h. */

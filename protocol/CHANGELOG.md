@@ -29,7 +29,8 @@ Repository releases use Semantic Versioning; wire compatibility is tracked separ
 
 ### Changed
 
-- Move the protocol into the plugin repository. Wire bytes and the C API are unchanged.
+- Move the protocol into the plugin repository and license it under GPL-2.0-or-later.
+  Wire bytes and the C API are unchanged.
 
 - Generate named field kinds for both codecs instead of repeating numeric values.
 

@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 #include "exim_observer_protocol.h"
 #include <assert.h>
 int main(void) {

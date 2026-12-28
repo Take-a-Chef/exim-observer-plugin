@@ -36,6 +36,9 @@ Software version and wire-protocol version are independent. All work is experime
 - Keep the protocol specification, C codec and vectors in `protocol/`, with their history.
   Builds no longer need a second checkout or `protocol.lock.json`.
 
+- License the protocol under GPL-2.0-or-later like the plugin. It was Apache-2.0 in its
+  separate repository.
+
 - Use Take-a-Chef repository links and pin the protocol's module migration.
 
 - Limit strict warning enforcement to the plugin; preserve upstream Exim syntax

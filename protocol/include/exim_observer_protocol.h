@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 #ifndef EXIM_OBSERVER_PROTOCOL_H
 #define EXIM_OBSERVER_PROTOCOL_H
 #include "exob_registry.h"
