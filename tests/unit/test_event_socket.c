@@ -115,7 +115,6 @@ int main(void) {
         observer_socket_step(&state, address.sun_path);
         assert(state.fd == -1 && errno == EDOM);
     }
-    assert(state.unavailable == 100);
     int listener = socket(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0);
     assert(listener >= 0);
     assert(bind(listener, (const struct sockaddr *)&address, sizeof(address)) == 0);
@@ -154,7 +153,6 @@ int main(void) {
     errno = EDOM;
     observer_socket_step(&state, address.sun_path);
     assert(errno == EDOM && state.fd == -1 && !state.ready);
-    assert(state.unavailable == 101 && state.protocol_errors == 0);
     peer = establish(listener, &state, address.sun_path);
     errno = EDOM;
     observer_socket_close(&state);
@@ -164,32 +162,31 @@ int main(void) {
     peer = offer(listener, &state, address.sun_path);
     ack(peer, true);
     observer_socket_step(&state, address.sun_path);
-    assert(state.fd == -1 && !state.ready && state.protocol_errors == 1);
+    assert(state.fd == -1 && !state.ready);
     assert(close(peer) == 0);
     peer = offer(listener, &state, address.sun_path);
     assert(send(peer, "bad", 3, MSG_NOSIGNAL) == 3);
     observer_socket_step(&state, address.sun_path);
-    assert(state.fd == -1 && state.protocol_errors == 2);
+    assert(state.fd == -1 && !state.ready);
     assert(close(peer) == 0);
-    /* EOF before ACK is transport unavailability, not a malformed frame. */
+    /* EOF before the ACK ends the attempt. */
     peer = offer(listener, &state, address.sun_path);
     assert(close(peer) == 0);
     observer_socket_step(&state, address.sun_path);
-    assert(state.fd == -1 && state.unavailable == 102 && state.protocol_errors == 2);
+    assert(state.fd == -1 && !state.ready);
     /* MSG_TRUNC reports the original packet size; never decode a truncated prefix. */
     peer = offer(listener, &state, address.sun_path);
     uint8_t oversized[EXOB_MAX_FRAME + 1] = {0};
     assert(send(peer, oversized, sizeof(oversized), MSG_DONTWAIT | MSG_NOSIGNAL) ==
            (ssize_t)sizeof(oversized));
     observer_socket_step(&state, address.sun_path);
-    assert(state.fd == -1 && state.protocol_errors == 3);
+    assert(state.fd == -1 && !state.ready);
     assert(close(peer) == 0);
     /* Closing only the peer's write direction must invalidate the session too. */
     peer = establish(listener, &state, address.sun_path);
     assert(shutdown(peer, SHUT_WR) == 0);
     observer_socket_step(&state, address.sun_path);
-    assert(state.fd == -1 && !state.ready && state.unavailable == 103);
-    assert(state.protocol_errors == 3);
+    assert(state.fd == -1 && !state.ready);
     assert(close(peer) == 0);
     peer = offer(listener, &state, address.sun_path);
     ack(peer, false);
@@ -198,7 +195,7 @@ int main(void) {
     assert(state.ready);
     errno = EDOM;
     observer_socket_step(&state, address.sun_path);
-    assert(errno == EDOM && !state.ready && state.fd == -1 && state.protocol_errors == 4);
+    assert(errno == EDOM && !state.ready && state.fd == -1);
     assert(close(peer) == 0);
     peer = establish(listener, &state, address.sun_path);
     observer_socket_close(&state);

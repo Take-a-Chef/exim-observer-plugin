@@ -7,8 +7,9 @@ bounded by the shared maximum. Queue access requires the separate
 [control service](adr/0008-control.md) and explicit configuration.
 
 Nonblocking event failure must leave SMTP acceptance and delivery unchanged. Native
-callbacks return OK or void; counters replace repeated normal logging. Debug event
-names are native constants; message content is not logged by Observer.
+callbacks return OK or void. The only normal log line reports an audit event that
+could not be submitted, without its data and at most once per second and process.
+Debug event names are native constants; message content is not logged by Observer.
 
 The event worker and agent must run as the Exim UID. Local worker connections
 and the agent socket are checked with SO_PEERCRED before sending event data.

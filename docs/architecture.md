@@ -9,7 +9,7 @@ The helper uses SOCK_SEQPACKET with NONBLOCK/CLOEXEC and MSG_NOSIGNAL. Socket
 descriptors are relocated above 2 with F_DUPFD_CLOEXEC when standard streams are
 closed, so Exim stdio redirection cannot overwrite an observer socket. A callback
 performs at most one connect, one HELLO send and one ACK receive; it never waits or
-loops for a peer. Failures close the connection and update process-local counters.
+loops for a peer. Failures close the connection.
 errno is preserved. PID changes close inherited descriptors and reset connection
 state. SMTP reset closes the connection. No thread, filesystem sync, DNS, HTTP,
 SQL or remote network activity is introduced by the observer event path.

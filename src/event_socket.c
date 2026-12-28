@@ -105,26 +105,15 @@ static bool connect_peer(observer_event_socket *state, const char *path) {
            send_hello(state->fd, state->offered);
 }
 
-static void unavailable(observer_event_socket *state) {
-    ++state->unavailable;
-    observer_socket_close(state);
-}
-
 static void receive_ack(observer_event_socket *state) {
     uint8_t wire[EXOB_MAX_FRAME];
     const ssize_t length = recv(state->fd, wire, sizeof(wire), MSG_DONTWAIT | MSG_TRUNC);
     if (length < 0 && (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR))
         return;
-    if (length <= 0) {
-        unavailable(state);
-        return;
-    }
-    if ((size_t)length > sizeof(wire) || !valid_ack(state, wire, (size_t)length)) {
-        ++state->protocol_errors;
+    if (length > 0 && (size_t)length <= sizeof(wire) && valid_ack(state, wire, (size_t)length))
+        state->ready = true;
+    else
         observer_socket_close(state);
-        return;
-    }
-    state->ready = true;
 }
 
 static void handshake_step(observer_event_socket *state, const char *path) {
@@ -132,33 +121,20 @@ static void handshake_step(observer_event_socket *state, const char *path) {
     if (state->owner != pid) {
         observer_socket_close(state);
         state->owner = pid;
-        state->unavailable = 0;
-        state->protocol_errors = 0;
     }
     if (state->ready) {
         /* This connection is send-only after negotiation. A second ACK
          * cannot start another session on the same socket. */
         struct pollfd peer = {.fd = state->fd, .events = POLLIN | POLLRDHUP};
         const int result = poll(&peer, 1, 0);
-        if ((result < 0 && errno != EINTR) ||
-            (result > 0 &&
-             ((unsigned)peer.revents & (unsigned)(POLLHUP | POLLRDHUP | POLLERR | POLLNVAL)) != 0))
-            unavailable(state);
-        else if (result > 0 && ((unsigned)peer.revents & (unsigned)POLLIN) != 0) {
-            ++state->protocol_errors;
+        if (result > 0 || (result < 0 && errno != EINTR))
             observer_socket_close(state);
-        }
         return;
     }
-    if (!observer_socket_path_valid(path)) {
-        unavailable(state);
-        return;
-    }
-    if (state->fd < 0 && !connect_peer(state, path)) {
-        unavailable(state);
-        return;
-    }
-    receive_ack(state);
+    if (!observer_socket_path_valid(path) || (state->fd < 0 && !connect_peer(state, path)))
+        observer_socket_close(state);
+    else
+        receive_ack(state);
 }
 
 void observer_socket_step(observer_event_socket *state, const char *path) {
