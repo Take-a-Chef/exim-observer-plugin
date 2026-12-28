@@ -267,6 +267,10 @@ def check_extended(exim,out,config,session):
                 mid = enqueue(exim, session.replace("sender@example.test", "one@observer.test"))
                 change("BOUNCE",6)
                 assert not list((out/"spool/input").rglob(mid.decode()+"-H"))
-                assert "<= <> R="+mid.decode() in (out/"log/mainlog").read_text()
+                assert "<= <> R="+mid.decode() in (out/"log/mainlog").read_text(errors="replace")
+                # The envelope is UTF-8 text, so an address that is not cannot be part of it.
+                mid = enqueue(exim, session.replace("sender@", "jos\udce9@"))
+                rpc(path,"MESSAGE_ENVELOPE",mid,caps=caps,error=R.ERROR_INVALID_REQUEST)
+                change("REMOVE",7)
         finally:
             cfg.write_text(config)

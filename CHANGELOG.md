@@ -56,6 +56,14 @@ Software version and wire-protocol version are independent. All work is experime
 
 ### Fixed
 
+- Keep an audit event whose address is not UTF-8. The module lost the whole event;
+  now it leaves out that value and marks the record as incomplete. MESSAGE_ENVELOPE
+  and QUEUE_PENDING answer INVALID_REQUEST instead of data that is not UTF-8.
+
+- Retry the agent on time after the system clock steps back.
+
+- Stop both services from spinning when no file descriptor is free.
+
 - Set aside a durable event that the agent rejects permanently. It no longer blocks
   later events. `events.status` reports how many are kept.
 

@@ -30,7 +30,8 @@ request without NAMED_QUEUE or silently retry it against the default queue.
 - MESSAGE_ENVELOPE requires ENVELOPE and an Exim ID. Data contains lines
   terminated by LF. The first is decimal reception Unix seconds, the second
   the sender. Each remaining line is a recipient prefixed by 0 (pending)
-  or 1 (delivered). Reject ambiguous lines and oversized results.
+  or 1 (delivered). Reject ambiguous lines and oversized results. The data is
+  UTF-8: answer INVALID_REQUEST when an address has a line break or is not.
 - MOVE, ADD_RECIPIENT, EDIT_SENDER and BOUNCE additionally require QUEUE_CONTROL,
   an Exim ID and operation_id. All except bounce require an argument (destination
   queue or address). Echo operation_id on success. Use existing replay semantics.

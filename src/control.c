@@ -252,11 +252,17 @@ static bool journal_absent(const uschar *id) {
     return lstat((const char *)journal, &st) < 0 && errno == ENOENT;
 }
 
+/* The envelope format has one UTF-8 address per line. */
+static bool valid_address(const uschar *address) {
+    const char *text = (const char *)address;
+    return !strpbrk(text, "\r\n") && exob_valid_text(address, strlen(text));
+}
+
 /* The caller holds the data lock and has read the header of the message. */
 static uint16_t add_envelope(reply *out, const uschar *id, bool only_pending) {
     if (!journal_absent(id))
         return EXOB_ERROR_MESSAGE_BUSY;
-    if (!sender_address || strpbrk((const char *)sender_address, "\r\n"))
+    if (!sender_address || !valid_address(sender_address))
         return EXOB_ERROR_INVALID_REQUEST;
     int n = snprintf((char *)out->bytes, sizeof(out->bytes), "%lld\n%s\n",
                      (long long)received_time.tv_sec, sender_address);
@@ -265,7 +271,7 @@ static uint16_t add_envelope(reply *out, const uschar *id, bool only_pending) {
     size_t used = (size_t)n;
     for (int i = 0; i < recipients_count; ++i) {
         const uschar *recipient = recipients_list[i].address;
-        if (strpbrk((const char *)recipient, "\r\n"))
+        if (!valid_address(recipient))
             return EXOB_ERROR_INVALID_REQUEST;
         bool done = tree_search(tree_nonrecipients, recipient) != NULL;
         if (only_pending && done)

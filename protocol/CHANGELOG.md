@@ -6,6 +6,9 @@ Repository releases use Semantic Versioning; wire compatibility is tracked separ
 
 ### Added
 
+- Name the frame limits and expose the text check in the public C header. Wire bytes
+  are unchanged.
+
 - Add opt-in QUEUE_PENDING snapshots for private queue auditing.
 
 - Negotiate queue statistics, diagnostics, envelope operations, event attributes and durable receipt.

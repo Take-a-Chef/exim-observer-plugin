@@ -2,6 +2,7 @@
 #ifndef EXIM_OBSERVER_PROTOCOL_H
 #define EXIM_OBSERVER_PROTOCOL_H
 #include "exob_registry.h"
+#include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 #ifdef __cplusplus
@@ -34,6 +35,8 @@ typedef struct {
     exob_field fields[EXOB_MAX_FIELDS];
 } exob_frame;
 uint16_t exob_validate(const exob_frame *frame);
+/* Whether the bytes are what a text field accepts: UTF-8 without NUL, of any length. */
+bool exob_valid_text(const uint8_t *value, size_t length);
 uint16_t exob_decode(const uint8_t *input, size_t length, exob_frame *frame);
 /* written is zero on failure. Caller provides capacity; no truncation. */
 uint16_t exob_encode(const exob_frame *frame, uint8_t *output, size_t capacity, size_t *written);

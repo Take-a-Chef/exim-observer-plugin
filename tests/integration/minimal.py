@@ -6,7 +6,7 @@ import os
 import shutil
 import subprocess
 from pathlib import Path
-from services import accepted_id, check_events, check_reports, check_wal
+from services import accepted_id, check_envelope_text, check_events, check_reports, check_wal
 from control import check_control, check_mutations, check_extended
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -76,6 +76,7 @@ def exim_runner(binary, out):
             [str(binary), *args],
             input=input,
             text=True,
+            errors="surrogateescape",
             capture_output=True,
             timeout=20,
             check=False,
@@ -213,6 +214,7 @@ def main():
     check_config_syntax(exim, out, config)
     check_events(exim, out, config, SESSION)
     check_wal(exim, out, config)
+    check_envelope_text(exim, out, config, SESSION)
     check_reports(out, config)
     check_control(exim, out, config, SESSION)
     check_mutations(exim, out, config, SESSION)

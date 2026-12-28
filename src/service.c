@@ -66,8 +66,12 @@ int observer_listener(int dir, const char *path, const char *name) {
    Control requests always require the worker's own UID. */
 static int accept_peer(int listener, bool submission) {
     int fd = accept4(listener, NULL, NULL, SOCK_CLOEXEC | SOCK_NONBLOCK);
-    if (fd >= 0 && !observer_peer_matches(fd, geteuid()) &&
-        !(submission && observer_peer_matches(fd, 0))) {
+    if (fd < 0) {
+        /* Without free descriptors the peer stays queued, and accept4 fails again at once. */
+        (void)poll(NULL, 0, 100);
+        return -1;
+    }
+    if (!observer_peer_matches(fd, geteuid()) && !(submission && observer_peer_matches(fd, 0))) {
         close(fd);
         return -1;
     }
@@ -336,6 +340,13 @@ static uint64_t durable_capabilities(const exob_frame *frame) {
     return need;
 }
 
+/* Seconds that no clock step can change. */
+static time_t uptime(void) {
+    struct timespec now = {0};
+    (void)clock_gettime(CLOCK_MONOTONIC, &now);
+    return now.tv_sec;
+}
+
 static bool replay_one(int dir, backlog *pending, const char *server, observer_event_socket *state,
                        const char *agent) {
     uint64_t seq = pending->ids[pending->head];
@@ -357,7 +368,7 @@ static bool replay_one(int dir, backlog *pending, const char *server, observer_e
     if (reply != REPLY_ACCEPTED)
         observer_socket_close(state);
     if (reply == REPLY_NONE || (reply == REPLY_REJECTED && pending->rejected >= REJECTED_LIMIT)) {
-        pending->retry = time(NULL) + 1;
+        pending->retry = uptime() + 1;
         return true;
     }
     if (reply == REPLY_REJECTED) {
@@ -492,7 +503,7 @@ int observer_forward(const char *directory, const char *agent, bool durable, boo
         w.state.offered |= EXOB_CAP_DURABLE_EVENTS | EXOB_CAP_AUDIT_EVENTS | EXOB_CAP_AUDIT_REPORTS;
     time_t last_report = 0;
     for (;;) {
-        time_t now = time(NULL);
+        time_t now = uptime();
         if (now != last_report) {
             report_backlog(w.dir, pending);
             last_report = now;

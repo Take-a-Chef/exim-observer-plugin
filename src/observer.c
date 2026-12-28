@@ -195,11 +195,14 @@ static void put_attr(audit_record *r, const char *key, const char *val) {
         r->incomplete = true;
         return;
     }
+    /* One value that the codec refuses would lose the whole event. */
+    bool valid = exob_valid_text((const uint8_t *)val, len);
     for (size_t i = 0; i < len; i++)
-        if ((unsigned char)val[i] < 32 || val[i] == 127) {
-            r->incomplete = true;
-            return;
-        }
+        valid = valid && (unsigned char)val[i] >= 32 && val[i] != 127;
+    if (!valid) {
+        r->incomplete = true;
+        return;
+    }
     int written = snprintf(r->text + r->used, sizeof(r->text) - r->used, "%s=%s\n", key, val);
     if (written > 0)
         r->used += (size_t)written;

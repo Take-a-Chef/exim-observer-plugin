@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
-/* The worker must recover from a full disk without manual cleanup of its own files. */
+/* The worker must recover without help from a full disk, a lack of descriptors or a clock step. */
 #ifdef NDEBUG
 #error "tests require assertions"
 #endif
@@ -10,13 +10,29 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/mman.h>
 #include <sys/resource.h>
+#include <sys/socket.h>
 #include <sys/stat.h>
+#include <sys/un.h>
 #include <sys/wait.h>
+#include <time.h>
 #include <unistd.h>
 
 static const struct rlimit no_space = {0, RLIM_INFINITY};
 static const struct rlimit space = {RLIM_INFINITY, RLIM_INFINITY};
+
+/* The worker's wall clock is this many seconds away from the real one. */
+static _Atomic(time_t) *clock_step;
+
+time_t time(time_t *result) {
+    struct timespec now;
+    assert(clock_gettime(CLOCK_REALTIME, &now) == 0);
+    const time_t seconds = now.tv_sec + *clock_step;
+    if (result)
+        *result = seconds;
+    return seconds;
+}
 
 static void provision(int dir, const char *name, const char *value) {
     int fd = openat(dir, name, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600);
@@ -36,12 +52,14 @@ static void wait_for(int dir, const char *name) {
 }
 
 static pid_t start(int dir, const char *path, const struct rlimit *limit) {
+    char agent[64];
+    assert(snprintf(agent, sizeof(agent), "%s/agent.sock", path) < (int)sizeof(agent));
     (void)unlinkat(dir, "submit.sock", 0);
     pid_t pid = fork();
     assert(pid >= 0);
     if (!pid) {
         assert(setrlimit(RLIMIT_FSIZE, limit) == 0);
-        _exit(observer_forward(path, "/nonexistent/agent.sock", true, false));
+        _exit(observer_forward(path, agent, true, false));
     }
     wait_for(dir, "submit.sock");
     return pid;
@@ -65,7 +83,44 @@ static void stop(pid_t pid) {
     assert(WIFSIGNALED(status) && WTERMSIG(status) == SIGTERM);
 }
 
+static double cpu_seconds(pid_t pid) {
+    clockid_t clock;
+    struct timespec used;
+    assert(clock_getcpuclockid(pid, &clock) == 0 && clock_gettime(clock, &used) == 0);
+    return (double)used.tv_sec + (double)used.tv_nsec / 1e9;
+}
+
+/* A connection that cannot be accepted yet must wait without using the processor. */
+static void test_no_descriptors(int dir, const char *path, pid_t pid) {
+    struct rlimit files;
+    assert(prlimit(pid, RLIMIT_NOFILE, NULL, &files) == 0);
+    const struct rlimit none = {1, files.rlim_max};
+    assert(prlimit(pid, RLIMIT_NOFILE, &none, NULL) == 0);
+    submit(path);
+    const double before = cpu_seconds(pid);
+    (void)usleep(500000);
+    assert(cpu_seconds(pid) - before < 0.05);
+    assert(prlimit(pid, RLIMIT_NOFILE, &files, NULL) == 0);
+    wait_for(dir, "wal-00000000000000000001");
+}
+
+/* The next attempt must not wait for the wall clock to catch up. */
+static void test_clock_step(const char *path) {
+    *clock_step = -3600;
+    struct sockaddr_un address = {.sun_family = AF_UNIX};
+    assert(snprintf(address.sun_path, sizeof(address.sun_path), "%s/agent.sock", path) > 0);
+    int agent = socket(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0);
+    assert(agent >= 0);
+    assert(bind(agent, (const struct sockaddr *)&address, sizeof(address)) == 0);
+    assert(listen(agent, 4) == 0);
+    assert(observer_readable(agent, 10000));
+    assert(close(agent) == 0);
+}
+
 int main(void) {
+    clock_step =
+        mmap(NULL, sizeof(*clock_step), PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS, -1, 0);
+    assert(clock_step != MAP_FAILED);
     char path[] = "/tmp/exim-observer-XXXXXX";
     assert(mkdtemp(path));
     int dir = open(path, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
@@ -90,15 +145,16 @@ int main(void) {
     assert(!present(dir, "sequence.new"));
 
     pid = start(dir, path, &space);
-    submit(path);
-    wait_for(dir, "wal-00000000000000000001");
+    test_no_descriptors(dir, path, pid);
+    test_clock_step(path);
     stop(pid);
 
-    static const char *const files[] = {"server_id",  "sequence",    "events.status",
-                                        "events.tmp", "submit.sock", "wal-00000000000000000001"};
+    static const char *const files[] = {
+        "server_id",   "sequence",   "events.status",           "events.tmp",
+        "submit.sock", "agent.sock", "wal-00000000000000000001"};
     for (size_t i = 0; i < sizeof(files) / sizeof(files[0]); ++i)
         (void)unlinkat(dir, files[i], 0);
     assert(close(dir) == 0 && rmdir(path) == 0);
-    puts("worker recovery after failed writes passed");
+    puts("worker recovery after failed writes, missing descriptors and a clock step passed");
     return 0;
 }

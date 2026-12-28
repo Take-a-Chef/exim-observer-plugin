@@ -65,7 +65,8 @@ Enable observer_audit_envelope for full envelope
 addresses, observer_audit_delivery for recipient outcomes, observer_audit_smtp
 for SMTP status and rejection metadata, and observer_audit_queue for lifecycle
 events. The first accepted recipient shares the acceptance event. Each further
-recipient uses msg:recipient with a one-based index. These attributes and the
+recipient uses msg:recipient with a one-based index. An address that is not UTF-8
+is left out and marks the record with `incomplete=1`. These attributes and the
 private spool contain personal data. No message content is required.
 
 Only submit.sock accepts privileged delivery processes in addition to the

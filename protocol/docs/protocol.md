@@ -106,8 +106,8 @@ validation; future codes require negotiated support or a known fallback code.
 
 ## API boundary
 
-C: `exob_encode`, `exob_decode`, `exob_validate`, `exob_negotiate`.
-Functions return numeric registry error codes. Decode failure leaves no usable
+C: `exob_encode`, `exob_decode`, `exob_validate`, `exob_valid_text`, `exob_negotiate`.
+All but the boolean `exob_valid_text` return numeric registry error codes. Decode failure leaves no usable
 partial frame. See the public header for buffer ownership and output rules.
 
 Codec validation is stateless. Applications must additionally check handshake
@@ -131,6 +131,8 @@ protocol, queue_us, error and incomplete. Use decimal numbers for timings,
 ports and indices. Use <> for a null reverse path. Only predefined reasons
 and stages are allowed at the producer. Additional recipients travel in
 separate events. Do not send free-form responses, headers or credentials.
+Omit a value that breaks these rules, such as an address that is not UTF-8,
+set incomplete to 1 and keep the rest of the event.
 Local frames carrying audit data have a 5120-byte ceiling. Other local
 submissions retain the 512-byte limit. Audit data requires private storage,
 including pending WAL records and the receiver's replay store.

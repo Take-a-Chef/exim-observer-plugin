@@ -40,7 +40,10 @@ def connect(path, timeout=4):
 
 
 def receive(peer):
-    wire = peer.recv(R.HEADER_SIZE + R.MAX_PAYLOAD + 1)
+    return parse(peer.recv(R.HEADER_SIZE + R.MAX_PAYLOAD + 1))
+
+
+def parse(wire):
     magic, version, kind, flags, size, sequence = struct.unpack_from("!4s2sHIIQ", wire)
     assert (magic, version, flags, size) == (b"EXOB", VERSION, 0, len(wire) - R.HEADER_SIZE)
     fields = {}
@@ -268,6 +271,40 @@ def check_wal(exim, out, config):
             check_rejection(out, root, local, agent)
         finally:
             cfg.write_text(config)
+
+
+def check_envelope_text(exim, out, config, session):
+    """Keep an accepted message when an address is not UTF-8, without that address."""
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        provision(root)
+
+        def audit(sequence):
+            record = root / f"wal-{sequence:020}"
+            wait_for(root, record.is_file)
+            text = parse(record.read_bytes())[2][R.FIELD_AUDIT]
+            return dict(line.split(b"=", 1) for line in text.splitlines())
+
+        queued = []
+        cfg = out / "exim.conf"
+        cfg.write_text(f"observer_directory = {root}\nobserver_wal = true\nobserver_audit = true\n"
+                       "observer_audit_envelope = true\n" + config)
+        try:
+            with worker(out, "Events", root / "submit.sock"):
+                for sender, first in (("jos\u00e9", 1), ("jos\udce9", 3)):
+                    queued.append(accepted_id(exim(["-bs", "-odq"], session.replace("sender@", sender + "@"))))
+                    accepted, second = audit(first), audit(first + 1)
+                    assert accepted[b"recipient"] == b"one@observer.test", accepted
+                    assert second[b"recipient"] == b"two@observer.test", second
+                    for values in (accepted, second):
+                        if first == 1:
+                            assert values[b"sender"] == (sender + "@example.test").encode(), values
+                            assert b"incomplete" not in values, values
+                        else:
+                            assert b"sender" not in values and values[b"incomplete"] == b"1", values
+        finally:
+            cfg.write_text(config)
+        exim(["-Mrm", *queued])
 
 
 def check_reports(out, config):

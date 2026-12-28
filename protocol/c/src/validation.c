@@ -13,7 +13,7 @@ struct message_rule {
 };
 #include "registry.inc"
 
-static bool valid_text(const uint8_t *v, size_t n) {
+bool exob_valid_text(const uint8_t *v, size_t n) {
     size_t i = 0;
     while (i < n) {
         uint8_t c = v[i++];
@@ -115,7 +115,7 @@ static bool valid_field(const exob_field *f, const struct field_rule *r) {
     case KIND_IDENTIFIER:
         return valid_identifier(f->value, f->length);
     case KIND_TEXT:
-        return valid_text(f->value, f->length) &&
+        return exob_valid_text(f->value, f->length) &&
                (f->id != EXOB_FIELD_AUDIT || valid_audit(f->value, f->length));
     case KIND_ERROR:
         return f->length == 2 && exob_read_uint(f->value, 2) > EXOB_ERROR_OK &&
