@@ -23,7 +23,7 @@ Observer does not retain Exim's header buffers or use its store allocator.
 
 | Subject | Location | Behavior and integration constraints |
 | --- | --- | --- |
-| Descriptor | src/structs.h:1029 | `misc_module_info` holds the list link, name, magic, callbacks and pointer/count pairs for options, functions and variables. |
+| Descriptor | src/structs.h:1030 | `misc_module_info` holds the list link, name, magic, callbacks and pointer/count pairs for options, functions and variables. |
 | Magic | src/structs.h:1050 | Extending MMM1 (0x4d4d4d31) requires a new magic and rebuilding every misc module. |
 | Open library | src/drtables.c:128 | `mod_open` uses `LOOKUP_MODULE_DIR/<name>_miscmod.so` and RTLD_NOW. |
 | Find module | src/drtables.c:326, 372, 383 | `misc_mod_load` resolves the module descriptor and checks magic before registration. `misc_mod_findonly` and `misc_mod_find` search the loaded list. |

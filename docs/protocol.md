@@ -113,8 +113,8 @@ sample time in seconds, followed by the number of rejected files. Drops reset
 at worker restart. The kernel queues up to `net.core.somaxconn` submissions
 while the worker syncs the previous ones. A longer burst loses observations.
 Socket loss before the worker receives a record is outside this count.
-Monitor both queue capacity and free inodes. SMTP callbacks remain nonblocking. Timeouts, crashes before
-publication and disk faults can still leave sequence gaps.
+Monitor both queue capacity and free inodes. SMTP callbacks remain nonblocking.
+Timeouts, crashes before publication and disk faults can still leave sequence gaps.
 
 Rejected files hold the original event, including private audit data. A producer
 newer than the agent is one cause. To send them again, update the agent, stop the
