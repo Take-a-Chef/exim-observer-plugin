@@ -8,9 +8,9 @@ uses the host Exim/spool. C11 is used for the plugin; Exim itself uses GNU C11.
 
 Required: Python >=3.12, GNU make, patch, GCC, Clang, libc development headers,
 libgdbm development files, and PCRE2 development files including pcre2-config.
-Shared protocol C/Go vector tests also require Go 1.27.x (minimum 1.27.5). The plugin itself remains
-native C. Checks additionally require clang-format **18.1.8**, clang-tidy, cppcheck, and
-PyYAML for the protocol's registry/vector tooling. No C runtime dependencies are
+Checks additionally require clang-format **18.1.8**, clang-tidy and cppcheck. The
+protocol checks also need PyYAML, yamllint, and Node.js 22 or later with npm for the
+pinned Prettier and markdownlint-cli2. No C runtime dependencies are
 added beyond libc and Exim's native dynamic-loader mechanism.
 
 Locally verified compilers are recorded in COMPATIBILITY.md. CI uses Ubuntu 24.04
@@ -19,28 +19,25 @@ not implied by local test results. Inspect tool versions with `gcc --version`,
 `clang --version`, `clang-format --version`, `clang-tidy --version`,
 `cppcheck --version`, and `python3 --version`.
 
-The Makefile recognizes explicitly installed tools under the sibling protocol's
-`.tools/venv/bin` and `.tools/bin`. It does not install them. For a clean Ubuntu
-setup, install build-essential, clang, clang-tidy, cppcheck, libgdbm-dev,
-libpcre2-dev and python3-venv. To use the exact formatter and PyYAML versions
-from CI, run these commands from the plugin checkout before the checks.
+Both Makefiles recognize explicitly installed tools under `.tools/venv/bin` and
+`.tools/bin`. They do not install them. For a clean Ubuntu setup, install
+build-essential, clang, clang-tidy, cppcheck, libgdbm-dev, libpcre2-dev,
+python3-venv, yamllint, Node.js and npm. This opt-in script uses the network to
+install the exact formatters and PyYAML of CI under ignored directories.
 
 ```sh
-python3 -m venv .tools/venv
-.tools/venv/bin/python -m pip install -r ../exim-observer-protocol/tools/requirements.txt
-export PATH="$PWD/.tools/venv/bin:$PATH"
-clang-format --version
+./protocol/scripts/setup-dev.sh
+make -C protocol tools-check
 ```
 
-The Makefile prepends the sibling tool directories. Check for an older
-formatter there if the version used by Make differs from the shell.
+The Makefiles prepend those directories. Check for an older formatter there if the
+version used by Make differs from the shell.
 
-## Dependency and sources
+## Protocol and sources
 
-Use a sibling protocol checkout at protocol.lock.json's revision. `make
-check-protocol` rejects a different revision or modified tracked files. Changing
-the lock requires a reviewed protocol change and vector compatibility checks.
-After that review, `make pin` updates the lock and the contract link.
+The protocol codec, registries and vectors live in [protocol](../protocol/README.md)
+and are built from the same commit as the plugin. `make check-protocol` runs their
+formatting, generated-file, analysis and vector checks.
 
 Exim 4.100.2 is the minimum and default release. Exim 4.100.3 is also pinned.
 To qualify a newer version,
@@ -48,18 +45,17 @@ verify its archive checksum, record the file and symlink manifests, inspect its
 internal APIs and test its patches with both compilers. An unlisted version is
 rejected before download or build.
 
-The exact supplied references default to `../exim-observer-protocol/.tools`.
+The exact supplied references default to `.tools`.
 Override with `EXIM_SOURCE_ROOT=/absolute/path`. When starting without references,
-`make fetch-sources EXIM_SOURCE_ROOT=.tools` explicitly downloads official archives,
+`make fetch-sources` explicitly downloads official archives,
 checks their pinned SHA-256 and checks every extracted file against the recorded
 manifest. Existing trees are verified without alteration. This is the only
 network setup step; build/test/check work offline after dependencies are present.
 
 For a single unpacked tree at `exim/exim-4.100.3`, run
 `make integration EXIM_SOURCE_ROOT=exim EXIM_VERSION=4.100.3 CC=gcc`.
-The full matrix needs both trees under the same root. Use
-`make fetch-sources EXIM_SOURCE_ROOT=.tools` followed by
-`make check-all EXIM_SOURCE_ROOT=.tools` for a separate verified cache.
+The full matrix needs both trees under the same root: `make fetch-sources`
+followed by `make check-all`.
 
 Each build copies a pristine tree, applies version patches with --fuzz=0, writes
 Local/Makefile in the copy, builds full Exim, then builds observer_miscmod.so against
@@ -92,7 +88,10 @@ reference sources remain unchanged.
 - `make integration`: build the current sources, then run SMTP and actual
   appendfile deliveries. The dependency also orders `make -j build integration`
   and prevents testing an older binary if the new build fails.
-- `make check`: formatting, standalone static analysis, tests, patch verification.
+- `make check`: formatting, standalone static analysis, tests, patch verification and
+  the protocol checks.
+- `make check-protocol`: only the checks of `protocol/`. `make -C protocol fuzz-smoke`
+  and `make -C protocol test-sanitize CC=clang` stay separate because of their toolchain.
 - `make test-compilers`: GCC/Clang unit tests with `-Werror`, then full builds and
   integration against Exim 4.100.2 and 4.100.3. All builds compile the module with
   `-Werror` and test the no-TLS logging helper in isolation. The 4.100.3 builds

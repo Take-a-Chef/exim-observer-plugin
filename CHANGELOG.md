@@ -33,6 +33,9 @@ Software version and wire-protocol version are independent. All work is experime
 
 ### Changed
 
+- Keep the protocol specification, C codec and vectors in `protocol/`, with their history.
+  Builds no longer need a second checkout or `protocol.lock.json`.
+
 - Use Take-a-Chef repository links and pin the protocol's module migration.
 
 - Limit strict warning enforcement to the plugin; preserve upstream Exim syntax

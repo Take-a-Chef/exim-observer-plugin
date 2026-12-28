@@ -22,5 +22,5 @@ jobs:
         with:
           languages: c-cpp
           build-mode: manual
-      - run: make test-c CC=gcc
+      - run: make -C protocol test-c CC=gcc
       - uses: github/codeql-action/analyze@7999b86c43a865dc79d8923397f35af22de63401 # v4

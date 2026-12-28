@@ -17,18 +17,17 @@ Each feature defaults off.
 
 Exim → native C plugin → Exim Observer Protocol → separate observer agent.
 No Go runtime, HTTP service, database or central processing runs inside Exim.
-The protocol codec is a reviewed external C dependency, not a private wire format.
+The wire format is specified in [protocol](protocol/README.md), with its C codec and shared test vectors.
 
 ## Development
 
-Place this checkout beside `exim-observer-protocol` at the revision recorded in
-`protocol.lock.json`. Install the tools listed in [building](docs/building.md).
-The provided read-only references are expected under the protocol checkout's
-`.tools`; set `EXIM_SOURCE_ROOT` to change their location.
+Install the tools listed in [building](docs/building.md). The read-only Exim
+references are expected under `.tools`; set `EXIM_SOURCE_ROOT` to change their
+location.
 
 ```sh
 make test                 # local unit tests and shared protocol vectors
-make check                # formatting, analysis, tests and patch application
+make check                # formatting, analysis, tests, patches and the protocol checks
 make build integration CC=gcc
 make build integration EXIM_VERSION=4.100.3 CC=clang
 make check-all            # both releases with both compilers
@@ -37,8 +36,7 @@ make test-sanitize        # standalone ASan + UBSan
 ```
 
 Ordinary builds and tests do not download anything. For a new developer/CI source
-cache, run `export EXIM_SOURCE_ROOT=.tools` and then `make fetch-sources`.
-Keep the variable set for the build and verification commands above.
+cache, run `make fetch-sources`.
 Archives and complete extracted manifests are verified before use. Supplied references are
 never modified; patches apply to disposable copies.
 
@@ -64,7 +62,7 @@ scope and the optional mutual TLS tests.
 - [Exact source analysis and required patch sites](docs/exim-internals.md)
 - [Architecture](docs/architecture.md), [protocol boundary](docs/protocol.md),
   [security](docs/security.md), [contribution process](CONTRIBUTING.md)
-- [Exim Observer Protocol](https://github.com/Take-a-Chef/exim-observer-protocol)
+- [Exim Observer Protocol](protocol/README.md)
 - [Exim Observer](https://github.com/Take-a-Chef/exim-observer)
 
 Python is used only for build/test tooling. Runtime plugin and codec code are C.

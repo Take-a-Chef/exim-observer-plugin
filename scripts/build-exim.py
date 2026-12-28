@@ -13,6 +13,7 @@ from pathlib import Path
 from sources import verify_sources
 
 ROOT = Path(__file__).resolve().parent.parent
+PROTOCOL = ROOT / "protocol"
 EXIM_VERSIONS = {"4.100.2": "410002", "4.100.3": "410003"}
 
 
@@ -37,14 +38,7 @@ def parse_args():
     ap.add_argument("--version", choices=EXIM_VERSIONS, required=True)
     ap.add_argument("--tls", choices=["openssl", "gnutls"])
     ap.add_argument("--cc", choices=["gcc", "clang"], default="gcc")
-    ap.add_argument(
-        "--source-root",
-        type=Path,
-        default=ROOT.parent / "exim-observer-protocol/.tools",
-    )
-    ap.add_argument(
-        "--protocol-root", type=Path, default=ROOT.parent / "exim-observer-protocol"
-    )
+    ap.add_argument("--source-root", type=Path, default=ROOT / ".tools")
     ap.add_argument("--patch-only", action="store_true")
     return ap.parse_args()
 
@@ -122,7 +116,7 @@ def compile_exim(work, log):
     return candidates[0]
 
 
-def compile_module(work, output, cc, version, protocol, binary):
+def compile_module(work, output, cc, version, binary):
     # Exim headers contain their own intentional casts/extensions. System-header
     # treatment confines plugin warnings to our code rather than suppressing them.
     flags = [
@@ -158,14 +152,14 @@ def compile_module(work, output, cc, version, protocol, binary):
                 "-isystem",
                 str(binary.parent),
                 "-I" + str(ROOT / "src"),
-                "-I" + str(protocol / "include"),
-                "-I" + str(protocol / "c/include"),
+                "-I" + str(PROTOCOL / "include"),
+                "-I" + str(PROTOCOL / "c/include"),
                 str(ROOT / "src/observer.c"),
                 str(ROOT / "src/service.c"),
                 str(ROOT / "src/control.c"),
                 str(ROOT / "src/event_socket.c"),
-                str(protocol / "c/src/codec.c"),
-                str(protocol / "c/src/validation.c"),
+                str(PROTOCOL / "c/src/codec.c"),
+                str(PROTOCOL / "c/src/validation.c"),
                 "-o",
                 str(output / "modules/observer_miscmod.so"),
             ],
@@ -186,7 +180,6 @@ def main():
     if os.getuid() == 0 and not a.patch_only:
         raise SystemExit("Run the private Exim build as an unprivileged user")
     source = (a.source_root / ("exim-" + a.version)).resolve()
-    protocol = a.protocol_root.resolve()
     verify_sources(source, a.version)
     output = ROOT / "build" / (a.version + "-" + a.cc + ("-" + a.tls if a.tls else ""))
     output.mkdir(parents=True, exist_ok=True)
@@ -206,7 +199,7 @@ def main():
                 run_core_regressions(work, a.cc, log)
                 write_local_makefile(work, output, a.cc, a.tls)
                 binary = compile_exim(work, log)
-                compile_module(work, output, a.cc, a.version, protocol, binary)
+                compile_module(work, output, a.cc, a.version, binary)
                 install_artifacts(binary, output)
         finally:
             verify_sources(source, a.version)

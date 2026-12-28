@@ -61,9 +61,7 @@ Other constraints identified in the sources:
 - Tracking insertion must precede header commit; acceptance must follow data close.
 - Cutthrough and blackhole reception need separate acceptance semantics.
 
-CI configuration is included, but no hosted CI run has been performed. The locked
-protocol revision must be available in Take-a-Chef/exim-observer-protocol before its
-checkout step can succeed. Minimal integration builds disable TLS, DKIM, DNSSEC,
+CI configuration is included, but no hosted CI run has been performed. Minimal integration builds disable TLS, DKIM, DNSSEC,
 filters and optional authentication libraries. Separate GCC builds exercise
 mutual STARTTLS with OpenSSL and GnuTLS on both releases.
 
@@ -75,7 +73,7 @@ Targeted regressions cover the no-TLS return and singleton/repeatable options.
 ## Control integration
 
 Patches 0010 and 0011 add foreground control and opt-in queue changes on both
-releases. The pinned control schemas require an updated agent. Private spool
+releases. The control schemas require an updated agent. Private spool
 tests use a synthetic peer, a two-recipient appendfile transport and a held
 domain. They cover capability rejection, lock contention, message ranges,
 journal replay across restart, ambiguous results and all five native actions.

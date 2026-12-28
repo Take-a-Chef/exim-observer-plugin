@@ -21,3 +21,13 @@ remain fail-open and nonblocking, regardless of observer availability.
 Module load and SMTP reliability can be verified now. Complete event transport and
 queue operations remain pending the protocol contract, not hidden behind dummy
 responses. The agent's WAL remains outside the Exim process.
+
+## Update: the protocol lives in this repository
+
+The separate protocol repository had one remaining consumer of its C codec, this
+plugin. Each unrelated commit there broke the pinned revision and needed another
+commit here. Since then the specification, codec, registries and vectors live in
+`protocol/`, imported with their history, and the plugin builds them from its own
+commit. The boundary does not change: that directory holds no Exim, transport or
+collector code, and implementations in other repositories use the same registries
+and vectors. The Go codec moved to the collector, its only user.

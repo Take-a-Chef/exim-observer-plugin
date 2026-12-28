@@ -1,6 +1,6 @@
 # Protocol and event service
 
-The pinned C codec handles framing, validation and negotiation. Without
+The [C codec](../protocol/README.md) handles framing, validation and negotiation. Without
 `observer_directory` the module performs only a draft 0.1 HELLO with zero
 capabilities. With a directory, the worker negotiates events and native-events.
 It sends MESSAGE_ACCEPTED with events alone and NATIVE_EVENT only when the
@@ -56,7 +56,7 @@ Set `observer_enabled = true`, `observer_control = true` and an absolute
 `observer_directory` as above. Start `exim -bObserverControl` as the Exim
 account. This service owns control.sock and control.lock. It can run without
 the event worker or its sequence files. Send one HELLO then one command per
-SEQPACKET connection, using the pinned [control contract](https://github.com/Take-a-Chef/exim-observer-protocol/blob/71fe78a237a324da70133a9f678755e4e97323b1/docs/control.md).
+SEQPACKET connection, using the [control contract](../protocol/docs/control.md).
 
 The service exposes count, lexical pages of up to 128 IDs and single-message
 frozen state and body size on the default queue. Each page rescans the queue.

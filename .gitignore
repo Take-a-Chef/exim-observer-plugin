@@ -1,4 +1,6 @@
 /build/
+/protocol/build/
+/protocol/node_modules/
 /.tools/
 __pycache__/
 /exim/

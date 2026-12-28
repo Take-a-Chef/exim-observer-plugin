@@ -18,5 +18,6 @@ Manual duplication is simple initially but risks interoperability; generating en
 
 Codec parsing remains hand-written. make check-generated compares regenerated temporary files without editing the tree, including untracked files. No runtime dependencies are added. Python, PyYAML, clang-format, and pinned Prettier are explicit developer dependencies.
 
-The Go registry and validation tables are generated from the same YAML into
-`go/registry.go`. This adds no wire IDs or changes to existing C output.
+Codecs in other repositories generate their registry from the same YAML. They can
+import `constants` and `field_masks` of `tools/generate.py`, which adds no wire IDs
+or changes to existing C output.

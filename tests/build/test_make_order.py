@@ -18,7 +18,6 @@ class MakeOrderTests(unittest.TestCase):
             override = temporary / "override.mk"
             build = "false" if fail_build else f"printf 'build\\n' >> {quoted_log}"
             override.write_text(
-                "check-protocol:\n\t@:\n"
                 f"build:\n\t@{build}\n"
                 f"integration:\n\t@printf 'integration\\n' >> {quoted_log}\n"
             )

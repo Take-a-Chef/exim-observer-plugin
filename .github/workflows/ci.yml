@@ -17,22 +17,8 @@ jobs:
       matrix:
         exim: [4.100.2, 4.100.3]
         cc: [gcc, clang]
-    defaults:
-      run:
-        working-directory: plugin
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          path: plugin
-      - name: Read reviewed protocol revision
-        id: protocol
-        run: |
-          python3 -c 'import json; print("revision=" + json.load(open("protocol.lock.json"))["revision"])' >> "$GITHUB_OUTPUT"
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          repository: Take-a-Chef/exim-observer-protocol
-          ref: ${{ steps.protocol.outputs.revision }}
-          path: exim-observer-protocol
       - name: Install explicit build prerequisites
         run: |
           sudo apt-get update
@@ -42,35 +28,42 @@ jobs:
       - name: Compile unit tests with warnings as errors
         run: make unit CC='${{ matrix.cc }}' CFLAGS='-O2 -g -Werror'
       - name: Build patched Exim and test native integration
-        run: make build integration EXIM_SOURCE_ROOT=.tools EXIM_VERSION='${{ matrix.exim }}' CC='${{ matrix.cc }}'
+        run: make build integration EXIM_VERSION='${{ matrix.exim }}' CC='${{ matrix.cc }}'
   standalone:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
-    defaults:
-      run:
-        working-directory: plugin
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          path: plugin
-      - id: protocol
-        run: |
-          python3 -c 'import json; print("revision=" + json.load(open("protocol.lock.json"))["revision"])' >> "$GITHUB_OUTPUT"
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          repository: Take-a-Chef/exim-observer-protocol
-          ref: ${{ steps.protocol.outputs.revision }}
-          path: exim-observer-protocol
-      - run: |
-          sudo apt-get update
-          sudo apt-get install -y build-essential clang clang-tidy cppcheck python3-venv
-          python3 -m venv .tools/venv
-          .tools/venv/bin/python -m pip install -r ../exim-observer-protocol/tools/requirements.txt
-          .tools/venv/bin/clang-format --version
-          echo "$PWD/.tools/venv/bin" >> "$GITHUB_PATH"
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version-file: exim-observer-protocol/go.mod
-          cache: false
-      - run: make check-protocol format-check lint test test-sanitize
+      - uses: ./.github/actions/setup-dev
+      - run: make format-check lint test test-sanitize
       - run: git diff --exit-code
+  protocol:
+    name: Protocol spec, format, static analysis and vectors
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/setup-dev
+      - run: make -C protocol tools-check check
+      - run: git diff --exit-code
+  protocol-c:
+    name: Protocol C / ${{ matrix.cc }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        cc: [gcc, clang-18]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: sudo apt-get update && sudo apt-get install -y clang-18
+      - run: make -C protocol test-c CC=${{ matrix.cc }} CFLAGS='-O2 -g -std=c11 -Werror' CPPFLAGS='-Iinclude -Ic/include -Ibuild' LDFLAGS=''
+  protocol-runtime:
+    name: Protocol sanitizers and fuzz smoke
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: sudo apt-get update && sudo apt-get install -y clang-18 libclang-rt-18-dev
+      - run: make -C protocol test-sanitize CC=clang-18
+      - run: make -C protocol fuzz-smoke FUZZ_CC=clang-18

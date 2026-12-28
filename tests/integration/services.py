@@ -1,7 +1,6 @@
-"""Private service integration with a synthetic agent speaking the pinned protocol."""
+"""Private service integration with a synthetic agent speaking the protocol."""
 
 from contextlib import contextmanager
-import os
 from pathlib import Path
 import re
 import socket
@@ -13,8 +12,7 @@ from types import SimpleNamespace
 
 
 def registry():
-    root = Path(os.environ.get("PROTOCOL_ROOT", Path(__file__).resolve().parents[3] / "exim-observer-protocol"))
-    text = (root / "include/exob_registry.h").read_text()
+    text = (Path(__file__).resolve().parents[2] / "protocol/include/exob_registry.h").read_text()
     return SimpleNamespace(**{
         key: int(value)
         for key, value in re.findall(r"^#define EXOB_(\w+) (?:UINT64_C\()?(\d+)", text, re.M)

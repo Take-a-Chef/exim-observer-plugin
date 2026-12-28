@@ -6,8 +6,6 @@ Repository releases use Semantic Versioning; wire compatibility is tracked separ
 
 ### Added
 
-- Add `tools/pin-siblings.py` to update or check the revisions pinned by the plugin and the agent.
-
 - Add opt-in QUEUE_PENDING snapshots for private queue auditing.
 
 - Negotiate queue statistics, diagnostics, envelope operations, event attributes and durable receipt.
@@ -31,6 +29,8 @@ Repository releases use Semantic Versioning; wire compatibility is tracked separ
 
 ### Changed
 
+- Move the protocol into the plugin repository. Wire bytes and the C API are unchanged.
+
 - Generate named field kinds for both codecs instead of repeating numeric values.
 
 - Update the pinned Go analysis tools. golangci-lint v2.13.2 cannot read the
@@ -49,6 +49,9 @@ Repository releases use Semantic Versioning; wire compatibility is tracked separ
 - None.
 
 ### Removed
+
+- The Go codec and its analysis tools. The collector keeps its own codec and checks it
+  against these registries and vectors.
 
 - Initial Go package, module, tests, fuzz target, code generation, and development/CI dependencies.
 
