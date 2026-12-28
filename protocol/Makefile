@@ -4,7 +4,7 @@ export PATH := $(CURDIR)/../.tools/venv/bin:$(CURDIR)/../.tools/bin:$(PATH)
 CC ?= cc
 FUZZ_CC ?= clang
 CPPFLAGS += -Iinclude -Ic/include -Ibuild
-WARNINGS := -Wall -Wextra -Wpedantic -Wformat=2 -Wshadow -Wconversion -Wsign-conversion -Wundef -Wcast-qual -Wwrite-strings -Wstrict-prototypes -Wmissing-prototypes -Werror=implicit-function-declaration
+include flags.mk
 CFLAGS ?= -O2 -g
 override CFLAGS += -std=c11 $(WARNINGS)
 C_SOURCES := c/src/codec.c c/src/validation.c
@@ -45,7 +45,7 @@ check: fmt-check validate-spec check-generated lint test test-vectors test-compa
 test-sanitize: CC = clang
 test-sanitize: build/vectors.inc | build
 	@set -e; for name in codec validation vectors; do \
-	  $(CC) $(CPPFLAGS) -std=c11 $(WARNINGS) -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer $(C_SOURCES) c/tests/test_$$name.c -o build/sanitize_$$name; \
+	  $(CC) $(CPPFLAGS) $(SANITIZE) $(C_SOURCES) c/tests/test_$$name.c -o build/sanitize_$$name; \
 	  ASAN_OPTIONS=detect_leaks=1 ./build/sanitize_$$name; \
 	done
 fuzz-c: | build

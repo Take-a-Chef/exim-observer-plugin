@@ -32,6 +32,13 @@ def packet(kind, fields):
     return struct.pack("!4s2sHIIQ", b"EXOB", VERSION, kind, 0, len(body), 0) + body
 
 
+def connect(path, timeout=4):
+    peer = socket.socket(socket.AF_UNIX, socket.SOCK_SEQPACKET)
+    peer.settimeout(timeout)
+    peer.connect(str(path))
+    return peer
+
+
 def receive(peer):
     wire = peer.recv(R.HEADER_SIZE + R.MAX_PAYLOAD + 1)
     magic, version, kind, flags, size, sequence = struct.unpack_from("!4s2sHIIQ", wire)
@@ -46,6 +53,46 @@ def receive(peer):
         pos += length
     assert pos == len(wire)
     return kind, sequence, fields
+
+
+def select(peer, capabilities):
+    peer.sendall(packet(R.MSG_HELLO_ACK, {
+        R.FIELD_SELECTED_VERSION: VERSION, R.FIELD_CAPABILITIES: capabilities}))
+
+
+def accepted_id(result):
+    accepted = re.search(r"250 OK id=([A-Za-z0-9-]+)", result.stdout)
+    assert accepted, result.stdout + "\n" + result.stderr
+    return accepted[1]
+
+
+def wait_for(root, condition):
+    for _ in range(300):
+        if condition():
+            return
+        time.sleep(0.01)
+    raise AssertionError(sorted(p.name for p in root.iterdir()))
+
+
+def provision(root):
+    """Write the identity of a new producer and return the path of its counter."""
+    (root / "server_id").write_text("mx-test\n")
+    counter = root / "sequence"
+    counter.write_text("0\n")
+    counter.chmod(0o600)
+    return counter
+
+
+def listen(agent, path, backlog=2):
+    agent.bind(str(path))
+    agent.listen(backlog)
+    agent.settimeout(4)
+
+
+def observe(local):
+    with connect(local) as client:
+        client.sendall(packet(R.MSG_LOCAL_OBSERVATION, {
+            R.FIELD_TIMESTAMP: number(42), R.FIELD_NATIVE_NAME: b"dns:fail"}))
 
 
 @contextmanager
@@ -73,14 +120,9 @@ def worker(out, mode, path):
 def check_events(exim, out, config, session):
     with tempfile.TemporaryDirectory() as tmp, socket.socket(socket.AF_UNIX, socket.SOCK_SEQPACKET) as agent:
         root = Path(tmp)
-        (root / "server_id").write_text("mx-test\n")
-        counter = root / "sequence"
-        counter.write_text("0\n")
-        counter.chmod(0o600)
+        counter = provision(root)
         path = str(root / "agent.sock")
-        agent.bind(path)
-        agent.listen(2)
-        agent.settimeout(4)
+        listen(agent, path)
         cfg = out / "exim.conf"
         cfg.write_text(f"observer_tracking = true\nobserver_directory = {root}\n" + config.replace(str(out / "missing.sock"), path))
         try:
@@ -91,7 +133,7 @@ def check_events(exim, out, config, session):
                     assert exim(["-bObserverEvents"], expect_success=False).returncode
                     injected = "X-Observer-Tracking: fake\r\nx-observer-tracking: forged\r\n"
                     smtp = exim(["-bs", "-odq"], session.replace("Subject:", injected + "Subject:"))
-                    mid = re.search(r"250 OK id=([A-Za-z0-9-]+)", smtp.stdout)[1]
+                    mid = accepted_id(smtp)
                     exim(["-M", mid])
                     delivered = (out / "mail/one").read_text()
                     assert "fake" not in delivered and "forged" not in delivered
@@ -106,9 +148,7 @@ def check_events(exim, out, config, session):
                         assert fields[R.FIELD_CAPABILITIES] == number(caps | R.CAP_TRACKING | R.CAP_EVENT_DETAILS)
                         if tracking:
                             caps |= R.CAP_TRACKING | R.CAP_EVENT_DETAILS
-                        peer.sendall(packet(R.MSG_HELLO_ACK, {
-                            R.FIELD_SELECTED_VERSION: VERSION, R.FIELD_CAPABILITIES: number(caps)
-                        }))
+                        select(peer, number(caps))
                         names = []
                         positions = set()
                         while b"msg:complete" not in names:
@@ -155,8 +195,7 @@ def check_rejection(out, root, local, agent):
                 peer.settimeout(4)
                 offer = receive(peer)[2][R.FIELD_CAPABILITIES]
                 try:
-                    peer.sendall(packet(R.MSG_HELLO_ACK, {
-                        R.FIELD_SELECTED_VERSION: VERSION, R.FIELD_CAPABILITIES: offer}))
+                    select(peer, offer)
                 except BrokenPipeError:
                     continue  # The worker gave up on this attempt while it waited in the backlog.
                 assert receive(peer)[1] == sequence
@@ -171,40 +210,27 @@ def check_rejection(out, root, local, agent):
     def rejected():
         return int((root / "events.status").read_text().split()[3])
 
-    def wait(condition):
-        for _ in range(300):
-            if condition():
-                return
-            time.sleep(0.01)
-        raise AssertionError(sorted(p.name for p in root.iterdir()))
-
-    def observe():
-        with socket.socket(socket.AF_UNIX, socket.SOCK_SEQPACKET) as client:
-            client.connect(str(local))
-            client.sendall(packet(R.MSG_LOCAL_OBSERVATION, {
-                R.FIELD_TIMESTAMP: number(42), R.FIELD_NATIVE_NAME: b"dns:fail"}))
-
     record, aside, following = (root / name for name in (
         "wal-00000000000000000002", "rejected-00000000000000000002", "wal-00000000000000000003"))
     with worker(out, "Events", local):
-        observe()
-        observe()
-        wait(following.is_file)
+        observe(local)
+        observe(local)
+        wait_for(root, following.is_file)
         original = record.read_bytes()
         exchange(2, error(R.ERROR_TEMPORARY_ERROR))
         # A full-length diagnostic must not turn a permanent rejection into a retry.
         exchange(2, packet(R.MSG_ERROR, {
             R.FIELD_ERROR_CODE: struct.pack("!H", R.ERROR_INVALID_REQUEST),
             R.FIELD_ERROR_TEXT: b"x" * 1024}))
-        wait(aside.is_file)
+        wait_for(root, aside.is_file)
         assert aside.read_bytes() == original and not record.exists()
         exchange(3, packet(R.MSG_EVENT_ACK, {
             R.FIELD_SERVER_ID: b"mx-test", R.FIELD_ACK_SEQUENCE: number(3), 100: b"x" * 512}))
-        wait(lambda: not following.exists() and rejected() == 1)
+        wait_for(root, lambda: not following.exists() and rejected() == 1)
     for index in range(1023):
         (root / f"rejected-{index + 10:020}").touch()
     with worker(out, "Events", local):
-        observe()
+        observe(local)
         record = root / "wal-00000000000000000004"
         exchange(4, error(R.ERROR_INVALID_REQUEST))
         exchange(4, error(R.ERROR_INVALID_REQUEST))
@@ -214,10 +240,7 @@ def check_rejection(out, root, local, agent):
 def check_wal(exim, out, config):
     with tempfile.TemporaryDirectory() as tmp, socket.socket(socket.AF_UNIX, socket.SOCK_SEQPACKET) as agent:
         root = Path(tmp)
-        (root / "server_id").write_text("mx-test\n")
-        counter = root / "sequence"
-        counter.write_text("0\n")
-        counter.chmod(0o600)
+        counter = provision(root)
         cfg = out / "exim.conf"
         path = str(root / "agent.sock")
         cfg.write_text(f"observer_wal = true\nobserver_directory = {root}\n" + config.replace(str(out / "missing.sock"), path))
@@ -225,35 +248,23 @@ def check_wal(exim, out, config):
         record = root / "wal-00000000000000000001"
         try:
             with worker(out, "Events", local):
-                with socket.socket(socket.AF_UNIX, socket.SOCK_SEQPACKET) as client:
-                    client.connect(str(local))
-                    client.sendall(packet(R.MSG_LOCAL_OBSERVATION, {
-                        R.FIELD_TIMESTAMP:number(42), R.FIELD_NATIVE_NAME:b"dns:fail"}))
-                for _ in range(150):
-                    if record.is_file():
-                        break
-                    time.sleep(0.01)
+                observe(local)
+                wait_for(root, record.is_file)
                 original = record.read_bytes()
                 assert int(counter.read_text()) == 1
-            agent.bind(path)
-            agent.listen(2)
-            agent.settimeout(4)
+            listen(agent, path)
             for ack in (2,1):
                 with worker(out,"Events",local), agent.accept()[0] as peer:
                     peer.settimeout(4)
                     offer = receive(peer)[2][R.FIELD_CAPABILITIES]
                     assert int.from_bytes(offer,"big") & R.CAP_DURABLE_EVENTS
-                    peer.sendall(packet(R.MSG_HELLO_ACK,{R.FIELD_SELECTED_VERSION:VERSION,R.FIELD_CAPABILITIES:offer}))
+                    select(peer, offer)
                     assert peer.recv(1024)==original
                     peer.sendall(packet(R.MSG_EVENT_ACK,{R.FIELD_SERVER_ID:b"mx-test",R.FIELD_ACK_SEQUENCE:number(ack)}))
                     if ack==2:
                         assert peer.recv(1)==b"" and record.exists()
                     else:
-                        for _ in range(150):
-                            if not record.exists():
-                                break
-                            time.sleep(0.01)
-                        assert not record.exists()
+                        wait_for(root, lambda: not record.exists())
             check_rejection(out, root, local, agent)
         finally:
             cfg.write_text(config)
@@ -266,9 +277,7 @@ def check_reports(out, config):
         local = root / "submit.sock"
         cfg = out / "exim.conf"
         path = str(root / "agent.sock")
-        (root / "server_id").write_text("mx-test\n")
-        (root / "sequence").write_text("0\n")
-        (root / "sequence").chmod(0o600)
+        provision(root)
         record = root / "wal-00000000000000000001"
         base = f"observer_directory = {root}\nobserver_wal = true\nobserver_audit = true\n"
         base += config.replace(str(out / "missing.sock"), path)
@@ -280,9 +289,7 @@ def check_reports(out, config):
         try:
             for options in (envelope, reports, envelope + reports):
                 cfg.write_text(options + base)
-                with worker(out, "Events", local), socket.socket(socket.AF_UNIX, socket.SOCK_SEQPACKET) as client:
-                    client.settimeout(4)
-                    client.connect(str(local))
+                with worker(out, "Events", local), connect(local) as client:
                     client.sendall(observation)
                     if options != envelope + reports:
                         assert client.recv(1) == b"" and not record.exists()
@@ -290,15 +297,12 @@ def check_reports(out, config):
                         assert receive(client) == (R.MSG_EVENT_ACK, 0, {
                             R.FIELD_SERVER_ID: b"mx-test", R.FIELD_ACK_SEQUENCE: number(1)})
                         assert record.is_file()
-            agent.bind(path)
-            agent.listen(1)
-            agent.settimeout(4)
+            listen(agent, path, backlog=1)
             with worker(out, "Events", local), agent.accept()[0] as peer:
                 peer.settimeout(4)
                 caps = int.from_bytes(receive(peer)[2][R.FIELD_CAPABILITIES], "big")
                 assert caps & R.CAP_AUDIT_REPORTS
-                peer.sendall(packet(R.MSG_HELLO_ACK, {
-                    R.FIELD_SELECTED_VERSION: VERSION, R.FIELD_CAPABILITIES: number(caps & ~R.CAP_AUDIT_REPORTS)}))
+                select(peer, number(caps & ~R.CAP_AUDIT_REPORTS))
                 assert peer.recv(1) == b"" and record.is_file()
         finally:
             cfg.write_text(config)

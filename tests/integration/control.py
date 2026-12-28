@@ -2,7 +2,6 @@
 
 import fcntl
 import json
-import re
 import socket
 import struct
 import tempfile
@@ -10,7 +9,7 @@ import subprocess
 import time
 from pathlib import Path
 
-from services import R, VERSION, number, packet, receive, worker
+from services import R, VERSION, accepted_id, connect, number, packet, receive, worker
 
 WRITE = (R.CAP_CONTROL_V1 | R.CAP_QUEUE_CONTROL | R.CAP_FREEZE | R.CAP_THAW |
          R.CAP_REMOVE | R.CAP_RETRY | R.CAP_FORCE_DELIVERY)
@@ -35,9 +34,7 @@ def rpc(path, command, mid=None, *, limit=None, cursor=None, offset=None,
         attrs[R.FIELD_CURSOR] = cursor
     if offset is not None:
         attrs[R.FIELD_OFFSET] = number(offset)
-    with socket.socket(socket.AF_UNIX, socket.SOCK_SEQPACKET) as peer:
-        peer.settimeout(5)
-        peer.connect(str(path))
+    with connect(path, timeout=5) as peer:
         peer.sendall(packet(R.MSG_HELLO, {
             R.FIELD_MIN_VERSION: VERSION, R.FIELD_MAX_VERSION: VERSION,
             R.FIELD_CAPABILITIES: number(caps)
@@ -57,8 +54,7 @@ def rpc(path, command, mid=None, *, limit=None, cursor=None, offset=None,
 
 
 def enqueue(exim, session):
-    result = exim(["-bs", "-odq"], session)
-    return re.search(r"250 OK id=([A-Za-z0-9-]+)", result.stdout)[1].encode()
+    return accepted_id(exim(["-bs", "-odq"], session)).encode()
 
 
 def check_daemon(out, path, config):
@@ -110,9 +106,7 @@ def check_control(exim, out, config, session):
             Path(tmp).chmod(0o700)
             with worker(out, "Control", path):
                 exim(["-bObserverControl"], expect_success=False)
-                with socket.socket(socket.AF_UNIX, socket.SOCK_SEQPACKET) as peer:
-                    peer.settimeout(3)
-                    peer.connect(str(path))
+                with connect(path, timeout=3) as peer:
                     peer.sendall(packet(R.MSG_QUEUE_COUNT, {R.FIELD_REQUEST_ID: number(1)}))
                     assert receive(peer)[2][R.FIELD_ERROR_CODE] == struct.pack("!H", R.ERROR_INVALID_REQUEST)
                 assert rpc(path, "QUEUE_COUNT", caps=R.CAP_QUEUE_COUNT)[R.FIELD_QUEUE_COUNT] == number(2)

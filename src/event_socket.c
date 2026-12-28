@@ -111,7 +111,7 @@ static void unavailable(observer_event_socket *state) {
 }
 
 static void receive_ack(observer_event_socket *state) {
-    uint8_t wire[EXOB_HEADER_SIZE + EXOB_MAX_PAYLOAD];
+    uint8_t wire[EXOB_MAX_FRAME];
     const ssize_t length = recv(state->fd, wire, sizeof(wire), MSG_DONTWAIT | MSG_TRUNC);
     if (length < 0 && (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR))
         return;

@@ -44,6 +44,27 @@ static void ack(int peer, bool invalid) {
     assert(send(peer, wire, n, MSG_NOSIGNAL) == (ssize_t)n);
 }
 
+static int accept_hello(int listener) {
+    int peer = accept4(listener, NULL, NULL, SOCK_CLOEXEC);
+    assert(peer >= 0);
+    hello(peer);
+    return peer;
+}
+
+/* Start a handshake and return the agent's side of it. */
+static int offer(int listener, observer_event_socket *state, const char *path) {
+    observer_socket_step(state, path);
+    return accept_hello(listener);
+}
+
+static int establish(int listener, observer_event_socket *state, const char *path) {
+    int peer = offer(listener, state, path);
+    ack(peer, false);
+    observer_socket_step(state, path);
+    assert(state->ready);
+    return peer;
+}
+
 static void test_closed_stdio(int listener, const char *path) {
     pid_t child = fork();
     assert(child >= 0);
@@ -69,10 +90,7 @@ static void test_closed_stdio(int listener, const char *path) {
     }
     int status = 0;
     assert(waitpid(child, &status, 0) == child && WIFEXITED(status) && WEXITSTATUS(status) == 0);
-    int peer = accept4(listener, NULL, NULL, SOCK_CLOEXEC);
-    assert(peer >= 0);
-    hello(peer);
-    assert(close(peer) == 0);
+    assert(close(accept_hello(listener)) == 0);
 }
 
 int main(void) {
@@ -109,9 +127,7 @@ int main(void) {
     assert(flags >= 0 && ((unsigned)flags & (unsigned)O_NONBLOCK) != 0);
     flags = fcntl(state.fd, F_GETFD);
     assert(flags >= 0 && ((unsigned)flags & (unsigned)FD_CLOEXEC) != 0);
-    int peer = accept4(listener, NULL, NULL, SOCK_CLOEXEC);
-    assert(peer >= 0);
-    hello(peer);
+    int peer = accept_hello(listener);
     /* An idle peer is not an error and must not trigger a second HELLO. */
     errno = EDOM;
     observer_socket_step(&state, address.sun_path);
@@ -132,80 +148,50 @@ int main(void) {
     int status = 0;
     assert(waitpid(child, &status, 0) == child && WIFEXITED(status) && WEXITSTATUS(status) == 0);
     assert(state.owner == parent && state.ready);
-    int child_peer = accept4(listener, NULL, NULL, SOCK_CLOEXEC);
-    assert(child_peer >= 0);
-    hello(child_peer);
-    assert(close(child_peer) == 0);
+    assert(close(accept_hello(listener)) == 0);
     /* A completed handshake must not hide agent exit forever. */
     assert(close(peer) == 0);
     errno = EDOM;
     observer_socket_step(&state, address.sun_path);
     assert(errno == EDOM && state.fd == -1 && !state.ready);
     assert(state.unavailable == 101 && state.protocol_errors == 0);
-    observer_socket_step(&state, address.sun_path);
-    peer = accept4(listener, NULL, NULL, SOCK_CLOEXEC);
-    assert(peer >= 0);
-    hello(peer);
-    ack(peer, false);
-    observer_socket_step(&state, address.sun_path);
-    assert(state.ready);
+    peer = establish(listener, &state, address.sun_path);
     errno = EDOM;
     observer_socket_close(&state);
     observer_socket_close(&state);
     assert(errno == EDOM && state.fd == -1 && !state.ready);
     assert(close(peer) == 0);
-    observer_socket_step(&state, address.sun_path);
-    peer = accept4(listener, NULL, NULL, SOCK_CLOEXEC);
-    assert(peer >= 0);
-    hello(peer);
+    peer = offer(listener, &state, address.sun_path);
     ack(peer, true);
     observer_socket_step(&state, address.sun_path);
     assert(state.fd == -1 && !state.ready && state.protocol_errors == 1);
     assert(close(peer) == 0);
-    observer_socket_step(&state, address.sun_path);
-    peer = accept4(listener, NULL, NULL, SOCK_CLOEXEC);
-    assert(peer >= 0);
-    hello(peer);
+    peer = offer(listener, &state, address.sun_path);
     assert(send(peer, "bad", 3, MSG_NOSIGNAL) == 3);
     observer_socket_step(&state, address.sun_path);
     assert(state.fd == -1 && state.protocol_errors == 2);
     assert(close(peer) == 0);
     /* EOF before ACK is transport unavailability, not a malformed frame. */
-    observer_socket_step(&state, address.sun_path);
-    peer = accept4(listener, NULL, NULL, SOCK_CLOEXEC);
-    assert(peer >= 0);
-    hello(peer);
+    peer = offer(listener, &state, address.sun_path);
     assert(close(peer) == 0);
     observer_socket_step(&state, address.sun_path);
     assert(state.fd == -1 && state.unavailable == 102 && state.protocol_errors == 2);
     /* MSG_TRUNC reports the original packet size; never decode a truncated prefix. */
-    observer_socket_step(&state, address.sun_path);
-    peer = accept4(listener, NULL, NULL, SOCK_CLOEXEC);
-    assert(peer >= 0);
-    hello(peer);
-    uint8_t oversized[EXOB_HEADER_SIZE + EXOB_MAX_PAYLOAD + 1] = {0};
+    peer = offer(listener, &state, address.sun_path);
+    uint8_t oversized[EXOB_MAX_FRAME + 1] = {0};
     assert(send(peer, oversized, sizeof(oversized), MSG_DONTWAIT | MSG_NOSIGNAL) ==
            (ssize_t)sizeof(oversized));
     observer_socket_step(&state, address.sun_path);
     assert(state.fd == -1 && state.protocol_errors == 3);
     assert(close(peer) == 0);
     /* Closing only the peer's write direction must invalidate the session too. */
-    observer_socket_step(&state, address.sun_path);
-    peer = accept4(listener, NULL, NULL, SOCK_CLOEXEC);
-    assert(peer >= 0);
-    hello(peer);
-    ack(peer, false);
-    observer_socket_step(&state, address.sun_path);
-    assert(state.ready);
+    peer = establish(listener, &state, address.sun_path);
     assert(shutdown(peer, SHUT_WR) == 0);
     observer_socket_step(&state, address.sun_path);
     assert(state.fd == -1 && !state.ready && state.unavailable == 103);
     assert(state.protocol_errors == 3);
     assert(close(peer) == 0);
-    observer_socket_step(&state, address.sun_path);
-    peer = accept4(listener, NULL, NULL, SOCK_CLOEXEC);
-    assert(peer >= 0);
-    hello(peer);
+    peer = offer(listener, &state, address.sun_path);
     ack(peer, false);
     ack(peer, false);
     observer_socket_step(&state, address.sun_path);
@@ -214,13 +200,7 @@ int main(void) {
     observer_socket_step(&state, address.sun_path);
     assert(errno == EDOM && !state.ready && state.fd == -1 && state.protocol_errors == 4);
     assert(close(peer) == 0);
-    observer_socket_step(&state, address.sun_path);
-    peer = accept4(listener, NULL, NULL, SOCK_CLOEXEC);
-    assert(peer >= 0);
-    hello(peer);
-    ack(peer, false);
-    observer_socket_step(&state, address.sun_path);
-    assert(state.ready);
+    peer = establish(listener, &state, address.sun_path);
     observer_socket_close(&state);
     assert(close(peer) == 0);
     assert(close(listener) == 0);

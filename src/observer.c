@@ -236,7 +236,7 @@ static void smtp_result(audit_record *r, const char *message) {
             stage += 10;
         static const char *const phases[] = {"RCPT TO", "MAIL FROM", "end of data", "DATA",
                                              "EHLO",    "HELO",      "STARTTLS"};
-        for (size_t i = 0; i < sizeof(phases) / sizeof(phases[0]); i++)
+        for (size_t i = 0; i < nelem(phases); i++)
             if (!strncasecmp(stage, phases[i], strlen(phases[i]))) {
                 put_attr(r, "stage", phases[i]);
                 break;
@@ -286,7 +286,7 @@ static const char *diagnostic_hint(const char *msg) {
         {"SPF", "hint_spf"},
         {"spam", "hint_spam"},
     };
-    for (size_t i = 0; i < sizeof(hints) / sizeof(hints[0]); ++i)
+    for (size_t i = 0; i < nelem(hints); ++i)
         if (strcasestr(msg, hints[i].text))
             return hints[i].hint;
     return NULL;
@@ -379,38 +379,45 @@ static void publish(const char *event, const char *id, const char *tracking, con
     }
 }
 
+/* The audit kind of an event, or NULL when the options leave it out of the audit. */
+static const char *audit_kind(const char *event, bool delivery) {
+    enum source { ACCEPTED, SMTP, DELIVERY, QUEUE };
+    static const struct {
+        const char *event, *kind;
+        enum source source;
+    } kinds[] = {
+        {"msg:accepted", "accepted", ACCEPTED},
+        {"smtp:reject", "smtp_rejected", SMTP},
+        {"smtp:defer", "smtp_deferred", SMTP},
+        {"msg:delivery", "delivered", DELIVERY},
+        {"msg:address:defer", "deferred", DELIVERY},
+        {"msg:fail:delivery", "failed", DELIVERY},
+        {"msg:fail:internal", "failed", DELIVERY},
+        {"msg:complete", "completed", QUEUE},
+        {"msg:discarded", "discarded", QUEUE},
+        {"msg:frozen", "frozen", QUEUE},
+        {"msg:thawed", "thawed", QUEUE},
+        {"msg:removed", "removed", QUEUE},
+    };
+    if (!observer_audit || !observer_wal)
+        return NULL;
+    const bool enabled[] = {[ACCEPTED] = true,
+                            [SMTP] = observer_audit_smtp,
+                            [DELIVERY] = delivery && observer_audit_delivery,
+                            [QUEUE] = observer_audit_queue};
+    for (size_t i = 0; i < nelem(kinds); ++i)
+        if (!strcmp(event, kinds[i].event))
+            return enabled[kinds[i].source] ? kinds[i].kind : NULL;
+    return NULL;
+}
+
 static void audit_capture(const char *event, const char *id, const uschar *data,
                           const char *details) {
     audit_record r = {0};
     bool accepted = !strcmp(event, "msg:accepted");
     bool acl = !strcmp(event, "smtp:reject") || !strcmp(event, "smtp:defer");
     const address_item *addr = observer_delivery_address;
-    const char *kind = NULL;
-    if (observer_audit && observer_wal) {
-        if (accepted)
-            kind = "accepted";
-        else if (acl && observer_audit_smtp)
-            kind = !strcmp(event, "smtp:reject") ? "smtp_rejected" : "smtp_deferred";
-        else if (addr && observer_audit_delivery) {
-            if (!strcmp(event, "msg:delivery"))
-                kind = "delivered";
-            else if (!strcmp(event, "msg:address:defer"))
-                kind = "deferred";
-            else if (!strcmp(event, "msg:fail:delivery") || !strcmp(event, "msg:fail:internal"))
-                kind = "failed";
-        } else if (observer_audit_queue) {
-            if (!strcmp(event, "msg:complete"))
-                kind = "completed";
-            else if (!strcmp(event, "msg:discarded"))
-                kind = "discarded";
-            else if (!strcmp(event, "msg:frozen"))
-                kind = "frozen";
-            else if (!strcmp(event, "msg:thawed"))
-                kind = "thawed";
-            else if (!strcmp(event, "msg:removed"))
-                kind = "removed";
-        }
-    }
+    const char *kind = audit_kind(event, addr != NULL);
     const uschar *from = (accepted || acl) && sender_address_unrewritten
                              ? sender_address_unrewritten
                              : sender_address;
@@ -540,5 +547,5 @@ misc_module_info observer_module_info = {
     .service = observer_service,
     .before_spool = observer_before_spool,
     .options = observer_options,
-    .options_count = sizeof(observer_options) / sizeof(observer_options[0]),
+    .options_count = nelem(observer_options),
 };

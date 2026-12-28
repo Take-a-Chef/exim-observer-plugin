@@ -196,8 +196,9 @@ uint16_t exob_validate(const exob_frame *frame) {
         }
         seen |= bit;
     }
-    if (frame->type == EXOB_MSG_LOCAL_OBSERVATION && size + EXOB_HEADER_SIZE > 512u &&
-        (!(seen & (UINT32_C(1) << EXOB_FIELD_AUDIT)) || size + EXOB_HEADER_SIZE > 5120u)) {
+    const bool audit = (seen & (UINT32_C(1) << EXOB_FIELD_AUDIT)) != 0;
+    if (frame->type == EXOB_MSG_LOCAL_OBSERVATION &&
+        size + EXOB_HEADER_SIZE > (audit ? EXOB_LOCAL_AUDIT_MAX_FRAME : EXOB_LOCAL_MAX_FRAME)) {
         return EXOB_ERROR_INVALID_FRAME;
     }
     if ((seen & rule->required) != rule->required) {

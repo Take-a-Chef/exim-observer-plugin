@@ -7,6 +7,10 @@
 #ifdef __cplusplus
 extern "C" {
 #endif
+/* The largest complete frame, and the largest LOCAL_OBSERVATION without and with audit data. */
+#define EXOB_MAX_FRAME (EXOB_HEADER_SIZE + EXOB_MAX_PAYLOAD)
+#define EXOB_LOCAL_MAX_FRAME 512u
+#define EXOB_LOCAL_AUDIT_MAX_FRAME 5120u
 /* Host API structures, NEVER wire layouts. No function allocates memory.
  * Decoded field values borrow the input buffer; keep it alive and unmodified.
  * Output frame is zeroed on decode failure. Encode input/output must not overlap.

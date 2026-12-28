@@ -17,8 +17,6 @@
 #include <time.h>
 #include <unistd.h>
 
-enum { LOCAL_OBSERVATION_LIMIT = 5120 };
-
 int observer_directory(const char *path) {
     if (!path || path[0] != '/')
         return -1;
@@ -90,8 +88,20 @@ const exob_field *observer_field(const exob_frame *frame, uint16_t tag) {
     return NULL;
 }
 
+static bool field_is(const exob_field *field, const char *value) {
+    return field && field->length == strlen(value) && !memcmp(field->value, value, field->length);
+}
+
+uint16_t observer_receive(int fd, uint8_t *wire, size_t cap, exob_frame *frame) {
+    ssize_t n = recv(fd, wire, cap, MSG_TRUNC | MSG_DONTWAIT);
+    if (n <= 0 || (size_t)n > cap)
+        return EXOB_ERROR_INVALID_FRAME;
+    uint16_t rc = exob_decode(wire, (size_t)n, frame);
+    return !rc && frame->version.minor != EXOB_MINOR ? EXOB_ERROR_UNSUPPORTED_VERSION : rc;
+}
+
 bool observer_send(int fd, const exob_frame *frame) {
-    uint8_t wire[EXOB_HEADER_SIZE + EXOB_MAX_PAYLOAD];
+    uint8_t wire[EXOB_MAX_FRAME];
     size_t n = 0;
     return fd >= 0 && exob_encode(frame, wire, sizeof(wire), &n) == EXOB_ERROR_OK &&
            send(fd, wire, n, MSG_NOSIGNAL | MSG_DONTWAIT) == (ssize_t)n;
@@ -120,7 +130,7 @@ static bool submit(const char *path, uid_t uid, const char *name, const char *id
         f.fields[f.field_count++] = text_field(EXOB_FIELD_DETAILS, details);
     if (audit && *audit)
         f.fields[f.field_count++] = text_field(EXOB_FIELD_AUDIT, audit);
-    uint8_t wire[LOCAL_OBSERVATION_LIMIT];
+    uint8_t wire[EXOB_LOCAL_AUDIT_MAX_FRAME];
     size_t n = 0;
     if (exob_encode(&f, wire, sizeof(wire), &n) != EXOB_ERROR_OK)
         return false;
@@ -142,18 +152,23 @@ bool observer_submit(const char *path, uid_t uid, const char *name, const char *
     return sent;
 }
 
-static bool read_counter(int dir, uint64_t *seq) {
-    int fd = openat(dir, "sequence", O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK);
+/* Read a whole file that only the worker's account can access, or return -1. */
+static ssize_t read_private(int dir, const char *name, void *buf, size_t cap) {
+    int fd = openat(dir, name, O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK);
     if (fd < 0)
-        return false;
-    char buf[32];
+        return -1;
     struct stat st;
-    ssize_t n = read(fd, buf, sizeof(buf));
+    ssize_t n = read(fd, buf, cap);
     bool ok = fstat(fd, &st) == 0 && S_ISREG(st.st_mode) && st.st_uid == geteuid() &&
-              (st.st_mode & 0077u) == 0 && n > 1 && n <= 21 && n == st.st_size &&
-              buf[n - 1] == '\n';
+              (st.st_mode & 0077u) == 0 && n == st.st_size;
     close(fd);
-    if (!ok)
+    return ok ? n : -1;
+}
+
+static bool read_counter(int dir, uint64_t *seq) {
+    char buf[32];
+    ssize_t n = read_private(dir, "sequence", buf, sizeof(buf));
+    if (n < 2 || n > 21 || buf[n - 1] != '\n')
         return false;
     *seq = 0;
     for (ssize_t i = 0; i < n - 1; i++) {
@@ -199,7 +214,7 @@ static bool negotiate(observer_event_socket *state, const char *agent) {
 }
 
 /* REJECTED_LIMIT bounds the disk used if an incompatible agent rejects everything. */
-enum { WAL_LIMIT = 16384, RECORD_MAX = 6144, REJECTED_LIMIT = 1024 };
+enum { WAL_LIMIT = 16384, RECORD_MAX = 6144, REJECTED_LIMIT = 1024, RECORD_NAME = 32 };
 typedef struct {
     uint64_t ids[WAL_LIMIT];
     size_t count, head, rejected;
@@ -251,13 +266,17 @@ static bool recover(int dir, backlog *pending, uint64_t last) {
     return ok;
 }
 
+static void record_name(char name[RECORD_NAME], const char *state, uint64_t seq) {
+    (void)snprintf(name, RECORD_NAME, "%s-%020" PRIu64, state, seq);
+}
+
 static bool persist(int dir, backlog *pending, const exob_frame *frame) {
     uint8_t bytes[RECORD_MAX];
     size_t n = 0;
     if (exob_encode(frame, bytes, sizeof(bytes), &n) != EXOB_ERROR_OK)
         return false;
-    char path[32];
-    (void)snprintf(path, sizeof(path), "wal-%020" PRIu64, frame->sequence);
+    char path[RECORD_NAME];
+    record_name(path, "wal", frame->sequence);
     if (!publish_file(dir, "wal.new", path, bytes, n, true))
         return false;
     pending->ids[(pending->head + pending->count) % WAL_LIMIT] = frame->sequence;
@@ -268,12 +287,10 @@ static bool persist(int dir, backlog *pending, const exob_frame *frame) {
 typedef enum { REPLY_NONE, REPLY_ACCEPTED, REPLY_REJECTED } event_reply;
 
 static event_reply read_reply(int peer, const char *server, uint64_t seq) {
-    uint8_t buf[EXOB_HEADER_SIZE + EXOB_MAX_PAYLOAD];
-    ssize_t n =
-        observer_readable(peer, 1000) ? recv(peer, buf, sizeof(buf), MSG_TRUNC | MSG_DONTWAIT) : -1;
+    uint8_t buf[EXOB_MAX_FRAME];
     exob_frame ack;
-    if (n <= 0 || (size_t)n > sizeof(buf) || exob_decode(buf, (size_t)n, &ack) != EXOB_ERROR_OK ||
-        ack.version.minor != EXOB_MINOR)
+    if (!observer_readable(peer, 1000) ||
+        observer_receive(peer, buf, sizeof(buf), &ack) != EXOB_ERROR_OK)
         return REPLY_NONE;
     const exob_field *code = observer_field(&ack, EXOB_FIELD_ERROR_CODE);
     if (ack.type == EXOB_MSG_ERROR && !observer_field(&ack, EXOB_FIELD_REQUEST_ID) && code) {
@@ -282,19 +299,16 @@ static event_reply read_reply(int peer, const char *server, uint64_t seq) {
     }
     if (ack.type != EXOB_MSG_EVENT_ACK)
         return REPLY_NONE;
-    const exob_field *name = observer_field(&ack, EXOB_FIELD_SERVER_ID);
     const exob_field *number = observer_field(&ack, EXOB_FIELD_ACK_SEQUENCE);
     uint64_t expected = htobe64(seq);
-    return name && number && name->length == strlen(server) &&
-                   !memcmp(name->value, server, name->length) &&
+    return field_is(observer_field(&ack, EXOB_FIELD_SERVER_ID), server) && number &&
                    !memcmp(number->value, &expected, 8)
                ? REPLY_ACCEPTED
                : REPLY_NONE;
 }
 
 static bool is_report(const exob_field *name) {
-    return name && name->length == 10 &&
-           (!memcmp(name->value, "report:dsn", 10) || !memcmp(name->value, "report:arf", 10));
+    return field_is(name, "report:dsn") || field_is(name, "report:arf");
 }
 
 static void acknowledge_report(int peer, const char *server, uint64_t seq) {
@@ -306,39 +320,36 @@ static void acknowledge_report(int peer, const char *server, uint64_t seq) {
     (void)observer_send(peer, &ack);
 }
 
+/* The original record needs every capability that its fields use. */
+static uint64_t durable_capabilities(const exob_frame *frame) {
+    uint64_t need = EXOB_CAP_EVENTS | EXOB_CAP_DURABLE_EVENTS;
+    if (frame->type == EXOB_MSG_NATIVE_EVENT)
+        need |= EXOB_CAP_NATIVE_EVENTS;
+    if (observer_field(frame, EXOB_FIELD_TRACKING_ID))
+        need |= EXOB_CAP_TRACKING;
+    if (observer_field(frame, EXOB_FIELD_DETAILS))
+        need |= EXOB_CAP_EVENT_DETAILS;
+    if (observer_field(frame, EXOB_FIELD_AUDIT))
+        need |= EXOB_CAP_AUDIT_EVENTS;
+    if (is_report(observer_field(frame, EXOB_FIELD_NATIVE_NAME)))
+        need |= EXOB_CAP_AUDIT_REPORTS;
+    return need;
+}
+
 static bool replay_one(int dir, backlog *pending, const char *server, observer_event_socket *state,
                        const char *agent) {
     uint64_t seq = pending->ids[pending->head];
-    char path[32];
-    (void)snprintf(path, sizeof(path), "wal-%020" PRIu64, seq);
-    int fd = openat(dir, path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK);
-    if (fd < 0)
-        return false;
+    char path[RECORD_NAME];
+    record_name(path, "wal", seq);
     uint8_t buf[RECORD_MAX + 1];
-    struct stat st;
-    ssize_t n = read(fd, buf, sizeof(buf));
-    bool ok = n > 0 && (size_t)n <= RECORD_MAX && fstat(fd, &st) == 0 && S_ISREG(st.st_mode) &&
-              st.st_uid == geteuid() && !(st.st_mode & 0077u) && st.st_size == n;
-    close(fd);
+    ssize_t n = read_private(dir, path, buf, sizeof(buf));
     exob_frame frame;
-    if (!ok || exob_decode(buf, (size_t)n, &frame) != EXOB_ERROR_OK ||
+    if (n < 1 || n > RECORD_MAX || exob_decode(buf, (size_t)n, &frame) != EXOB_ERROR_OK ||
         frame.version.minor != EXOB_MINOR || frame.sequence != seq ||
-        (frame.type != EXOB_MSG_NATIVE_EVENT && frame.type != EXOB_MSG_MESSAGE_ACCEPTED))
+        (frame.type != EXOB_MSG_NATIVE_EVENT && frame.type != EXOB_MSG_MESSAGE_ACCEPTED) ||
+        !field_is(observer_field(&frame, EXOB_FIELD_SERVER_ID), server))
         return false;
-    const exob_field *name = observer_field(&frame, EXOB_FIELD_SERVER_ID);
-    if (!name || name->length != strlen(server) || memcmp(name->value, server, name->length) != 0)
-        return false;
-    uint64_t need = EXOB_CAP_EVENTS | EXOB_CAP_DURABLE_EVENTS;
-    if (frame.type == EXOB_MSG_NATIVE_EVENT)
-        need |= EXOB_CAP_NATIVE_EVENTS;
-    if (observer_field(&frame, EXOB_FIELD_TRACKING_ID))
-        need |= EXOB_CAP_TRACKING;
-    if (observer_field(&frame, EXOB_FIELD_DETAILS))
-        need |= EXOB_CAP_EVENT_DETAILS;
-    if (observer_field(&frame, EXOB_FIELD_AUDIT))
-        need |= EXOB_CAP_AUDIT_EVENTS;
-    if (is_report(observer_field(&frame, EXOB_FIELD_NATIVE_NAME)))
-        need |= EXOB_CAP_AUDIT_REPORTS;
+    const uint64_t need = durable_capabilities(&frame);
     event_reply reply = REPLY_NONE;
     if (negotiate(state, agent) && (state->negotiated & need) == need &&
         observer_send(state->fd, &frame))
@@ -351,8 +362,8 @@ static bool replay_one(int dir, backlog *pending, const char *server, observer_e
     }
     if (reply == REPLY_REJECTED) {
         /* Replay is ordered, so a record the agent never accepts would hold back the rest. */
-        char aside[32];
-        (void)snprintf(aside, sizeof(aside), "rejected-%020" PRIu64, seq);
+        char aside[RECORD_NAME];
+        record_name(aside, "rejected", seq);
         if (renameat(dir, path, dir, aside) < 0)
             return false;
         ++pending->rejected;
@@ -373,120 +384,130 @@ static void report_backlog(int dir, const backlog *pending) {
         (void)publish_file(dir, "events.tmp", "events.status", status, (size_t)n, false);
 }
 
-int observer_forward(const char *directory, const char *agent, bool durable, bool reports) {
-    int dir = observer_directory(directory);
-    uint64_t seq;
-    if (dir < 0 || flock(dir, LOCK_EX | LOCK_NB) < 0 || !read_counter(dir, &seq))
-        return 1;
+/* An identifier of up to 64 bytes and its line feed, with room to notice a longer one. */
+enum { SERVER_SIZE = 66 };
+
+static bool read_server(int dir, char server[SERVER_SIZE]) {
     int fd = openat(dir, "server_id", O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK);
     if (fd < 0)
-        return 1;
-    char server[66];
-    ssize_t len = read(fd, server, sizeof(server));
+        return false;
+    ssize_t len = read(fd, server, SERVER_SIZE);
     close(fd);
-    if (len < 2 || len > 65 || server[len - 1] != '\n')
-        return 1;
+    if (len < 2 || len == SERVER_SIZE || server[len - 1] != '\n')
+        return false;
     server[len - 1] = '\0';
-    if (strspn(server, "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._:@+-") !=
-        (size_t)len - 1)
+    return strspn(server, "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._:@+-") ==
+           (size_t)len - 1;
+}
+
+typedef struct {
+    int dir;
+    const char *agent;
+    bool durable, reports;
+    char server[SERVER_SIZE];
+    uint64_t seq;
+    backlog pending;
+    observer_event_socket state;
+} worker;
+
+/* Take one submission from peer. Return false only when the worker cannot go on. */
+static bool collect(worker *w, int peer) {
+    uint8_t buf[EXOB_LOCAL_AUDIT_MAX_FRAME];
+    exob_frame in;
+    if (!observer_readable(peer, 250) ||
+        observer_receive(peer, buf, sizeof(buf), &in) != EXOB_ERROR_OK ||
+        in.type != EXOB_MSG_LOCAL_OBSERVATION)
+        return true;
+    const exob_field *name = observer_field(&in, EXOB_FIELD_NATIVE_NAME);
+    const exob_field *id = observer_field(&in, EXOB_FIELD_EXIM_ID);
+    const exob_field *stamp = observer_field(&in, EXOB_FIELD_TIMESTAMP);
+    if (!name || !stamp)
+        return true;
+    const bool report = is_report(name), accepted = field_is(name, "msg:accepted");
+    uint64_t required = EXOB_CAP_EVENTS;
+    if (!accepted)
+        required |= EXOB_CAP_NATIVE_EVENTS;
+    const exob_field *audit = observer_field(&in, EXOB_FIELD_AUDIT);
+    if ((report && (!w->reports || !id || !audit)) || (audit && !w->durable) || (accepted && !id) ||
+        w->pending.count == WAL_LIMIT ||
+        (!w->durable &&
+         (!negotiate(&w->state, w->agent) || (w->state.negotiated & required) != required))) {
+        ++w->pending.dropped;
+        return true;
+    }
+    if (w->seq == UINT64_MAX || !reserve(w->dir, w->seq + 1))
+        return false;
+    ++w->seq;
+    char key[96];
+    (void)snprintf(key, sizeof(key), "%s:%" PRIu64, w->server, w->seq);
+    exob_frame out = {.version = {EXOB_MAJOR, EXOB_MINOR},
+                      .type = accepted ? EXOB_MSG_MESSAGE_ACCEPTED : EXOB_MSG_NATIVE_EVENT,
+                      .sequence = w->seq};
+    out.fields[out.field_count++] = text_field(EXOB_FIELD_SERVER_ID, w->server);
+    const exob_field *tracking = observer_field(&in, EXOB_FIELD_TRACKING_ID);
+    if (accepted && tracking && (w->durable || (w->state.negotiated & EXOB_CAP_TRACKING)))
+        out.fields[out.field_count++] = *tracking;
+    if (id)
+        out.fields[out.field_count++] = *id;
+    out.fields[out.field_count++] = text_field(EXOB_FIELD_EVENT_ID, key);
+    out.fields[out.field_count++] = *stamp;
+    if (!accepted)
+        out.fields[out.field_count++] = *name;
+    const exob_field *details = observer_field(&in, EXOB_FIELD_DETAILS);
+    if (details && (w->durable || (w->state.negotiated & EXOB_CAP_EVENT_DETAILS)))
+        out.fields[out.field_count++] = *details;
+    if (audit)
+        out.fields[out.field_count++] = *audit;
+    if (w->durable) {
+        if (!persist(w->dir, &w->pending, &out))
+            return false;
+        if (report)
+            acknowledge_report(peer, w->server, w->seq);
+    } else if (!observer_send(w->state.fd, &out)) {
+        ++w->pending.dropped;
+        observer_socket_close(&w->state);
+    }
+    return true;
+}
+
+int observer_forward(const char *directory, const char *agent, bool durable, bool reports) {
+    worker w = {.dir = observer_directory(directory),
+                .agent = agent,
+                .durable = durable,
+                .reports = reports,
+                .state = OBSERVER_EVENT_SOCKET_INIT};
+    backlog *pending = &w.pending;
+    if (w.dir < 0 || flock(w.dir, LOCK_EX | LOCK_NB) < 0 || !read_counter(w.dir, &w.seq) ||
+        !read_server(w.dir, w.server) || !recover(w.dir, pending, w.seq) ||
+        (!durable && pending->count))
         return 1;
-    backlog pending = {0};
-    if (!recover(dir, &pending, seq) || (!durable && pending.count))
-        return 1;
-    (void)unlinkat(dir, "events.tmp", 0);
-    int listener = observer_listener(dir, directory, "submit.sock");
+    (void)unlinkat(w.dir, "events.tmp", 0);
+    int listener = observer_listener(w.dir, directory, "submit.sock");
     if (listener < 0)
         return 1;
-    observer_event_socket state = OBSERVER_EVENT_SOCKET_INIT;
-    state.offered =
+    w.state.offered =
         EXOB_CAP_EVENTS | EXOB_CAP_NATIVE_EVENTS | EXOB_CAP_TRACKING | EXOB_CAP_EVENT_DETAILS;
     /* Previously accepted reports still need to drain after collection is disabled. */
     if (durable)
-        state.offered |= EXOB_CAP_DURABLE_EVENTS | EXOB_CAP_AUDIT_EVENTS | EXOB_CAP_AUDIT_REPORTS;
+        w.state.offered |= EXOB_CAP_DURABLE_EVENTS | EXOB_CAP_AUDIT_EVENTS | EXOB_CAP_AUDIT_REPORTS;
     time_t last_report = 0;
     for (;;) {
         time_t now = time(NULL);
         if (now != last_report) {
-            report_backlog(dir, &pending);
+            report_backlog(w.dir, pending);
             last_report = now;
         }
-        if (pending.count && now >= pending.retry &&
-            !replay_one(dir, &pending, server, &state, agent))
+        if (pending->count && now >= pending->retry &&
+            !replay_one(w.dir, pending, w.server, &w.state, agent))
             return 1;
-        if (!observer_readable(listener, pending.count && now >= pending.retry ? 0 : 500))
+        if (!observer_readable(listener, pending->count && now >= pending->retry ? 0 : 500))
             continue;
         int peer = accept_peer(listener, true);
         if (peer < 0)
             continue;
-        uint8_t buf[LOCAL_OBSERVATION_LIMIT];
-        ssize_t n = observer_readable(peer, 250)
-                        ? recv(peer, buf, sizeof(buf), MSG_TRUNC | MSG_DONTWAIT)
-                        : -1;
-        exob_frame in;
-        if (n <= 0 || (size_t)n > sizeof(buf) ||
-            exob_decode(buf, (size_t)n, &in) != EXOB_ERROR_OK ||
-            in.type != EXOB_MSG_LOCAL_OBSERVATION || in.version.minor != EXOB_MINOR) {
-            close(peer);
-            continue;
-        }
-        const exob_field *name = observer_field(&in, EXOB_FIELD_NATIVE_NAME);
-        const exob_field *id = observer_field(&in, EXOB_FIELD_EXIM_ID);
-        const exob_field *stamp = observer_field(&in, EXOB_FIELD_TIMESTAMP);
-        if (!name || !stamp) {
-            close(peer);
-            continue;
-        }
-        const bool report = is_report(name);
-        const bool accepted = name->length == sizeof("msg:accepted") - 1 &&
-                              memcmp(name->value, "msg:accepted", name->length) == 0;
-        uint64_t required = EXOB_CAP_EVENTS;
-        if (!accepted)
-            required |= EXOB_CAP_NATIVE_EVENTS;
-        const exob_field *audit = observer_field(&in, EXOB_FIELD_AUDIT);
-        if ((report && (!reports || !id || !audit)) || (audit && !durable) || (accepted && !id) ||
-            pending.count == WAL_LIMIT ||
-            (!durable &&
-             (!negotiate(&state, agent) || (state.negotiated & required) != required))) {
-            close(peer);
-            ++pending.dropped;
-            continue;
-        }
-        if (seq == UINT64_MAX || !reserve(dir, seq + 1)) {
-            close(peer);
-            return 1;
-        }
-        ++seq;
-        char key[96];
-        (void)snprintf(key, sizeof(key), "%s:%" PRIu64, server, seq);
-        exob_frame out = {.version = {EXOB_MAJOR, EXOB_MINOR},
-                          .type = accepted ? EXOB_MSG_MESSAGE_ACCEPTED : EXOB_MSG_NATIVE_EVENT,
-                          .sequence = seq};
-        out.fields[out.field_count++] = text_field(EXOB_FIELD_SERVER_ID, server);
-        const exob_field *tracking = observer_field(&in, EXOB_FIELD_TRACKING_ID);
-        if (accepted && tracking && (durable || (state.negotiated & EXOB_CAP_TRACKING)))
-            out.fields[out.field_count++] = *tracking;
-        if (id)
-            out.fields[out.field_count++] = *id;
-        out.fields[out.field_count++] = text_field(EXOB_FIELD_EVENT_ID, key);
-        out.fields[out.field_count++] = *stamp;
-        if (!accepted)
-            out.fields[out.field_count++] = *name;
-        const exob_field *details = observer_field(&in, EXOB_FIELD_DETAILS);
-        if (details && (durable || (state.negotiated & EXOB_CAP_EVENT_DETAILS)))
-            out.fields[out.field_count++] = *details;
-        if (audit)
-            out.fields[out.field_count++] = *audit;
-        if (durable) {
-            if (!persist(dir, &pending, &out)) {
-                close(peer);
-                return 1;
-            }
-            if (report)
-                acknowledge_report(peer, server, seq);
-        } else if (!observer_send(state.fd, &out)) {
-            ++pending.dropped;
-            observer_socket_close(&state);
-        }
+        bool healthy = collect(&w, peer);
         close(peer);
+        if (!healthy)
+            return 1;
     }
 }

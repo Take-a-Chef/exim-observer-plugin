@@ -3,11 +3,10 @@
 
 import argparse
 import os
-import re
 import shutil
 import subprocess
 from pathlib import Path
-from services import check_events, check_reports, check_wal
+from services import accepted_id, check_events, check_reports, check_wal
 from control import check_control, check_mutations, check_extended
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -91,22 +90,26 @@ def exim_runner(binary, out):
     return exim
 
 
+def check_delivery_events(exim, message):
+    """Deliver a message with two recipients and count what the module observed."""
+    delivery = exim(["-d+load", "-M", message])
+    assert delivery.stderr.count("Observer: native event proc:deliver") == 1
+    assert delivery.stderr.count("Observer: native event msg:delivery") == 2
+    assert "Observer: native event msg:complete" in delivery.stderr
+    return delivery
+
+
 def check_smtp_delivery(exim, out):
     result = exim(["-d+load", "-bs", "-odq"], SESSION)
     assert "Observer: module initialized" in result.stderr, result.stderr
     assert result.stderr.count("Observer: native event msg:accepted") == 1
-    accepted = re.search(r"250 OK id=([A-Za-z0-9-]+)", result.stdout)
-    assert accepted, result.stdout + "\n" + result.stderr
-    message = accepted[1]
+    message = accepted_id(result)
     headers = list((out / "spool/input").rglob(message + "-H"))
     assert len(headers) == 1
     content = headers[0].read_text()
     assert "one@observer.test" in content and "two@observer.test" in content
     # Exim executes its own normal delivery path; the plugin never starts another Exim.
-    delivery = exim(["-d+load", "-M", message])
-    assert delivery.stderr.count("Observer: native event proc:deliver") == 1
-    assert delivery.stderr.count("Observer: native event msg:delivery") == 2
-    assert "Observer: native event msg:complete" in delivery.stderr
+    check_delivery_events(exim, message)
     assert not headers[0].exists(), "message must complete normally with agent absent"
     assert (out / "mail/one").exists() and (out / "mail/two").exists()
     assert "X-Observer-Tracking:" not in (out / "mail/one").read_text()
@@ -118,13 +121,7 @@ def check_event_action(exim, out, config):
     # The hook also coexists with the administrator's native expansion listener.
     action = "${if eq{$event_name}{msg:complete}{observer-native-action}{}}"
     (out / "exim.conf").write_text("event_action = " + action + "\n" + config)
-    result = exim(["-d+load", "-bs", "-odq"], SESSION)
-    accepted = re.search(r"250 OK id=([A-Za-z0-9-]+)", result.stdout)
-    assert accepted, result.stdout
-    delivery = exim(["-d+load", "-M", accepted[1]])
-    assert delivery.stderr.count("Observer: native event proc:deliver") == 1
-    assert delivery.stderr.count("Observer: native event msg:delivery") == 2
-    assert "Observer: native event msg:complete" in delivery.stderr
+    delivery = check_delivery_events(exim, accepted_id(exim(["-d+load", "-bs", "-odq"], SESSION)))
     assert 'event_action returned "observer-native-action"' in delivery.stderr, (
         delivery.stderr
     )
@@ -206,8 +203,7 @@ def main():
     try:
         (out / "exim.conf").write_text(config.replace("file = " + str(out / "mail/one"),
                                                       "file = " + str(out / "mail")))
-        queued = exim(["-bs", "-odq"], SESSION)
-        mid = re.search(r"250 OK id=([A-Za-z0-9-]+)", queued.stdout)[1]
+        mid = accepted_id(exim(["-bs", "-odq"], SESSION))
         deferred = exim(["-d+load", "-M", mid])
         assert "Observer: native event msg:address:defer" in deferred.stderr
         removed = exim(["-d+load", "-Mrm", mid])

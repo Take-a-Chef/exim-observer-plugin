@@ -1,17 +1,20 @@
 SHELL := /bin/sh
 PROTOCOL := protocol
+include $(PROTOCOL)/flags.mk
 EXIM_SOURCE_ROOT ?= .tools
 # Reuse explicitly installed local C development tools, never install during builds.
 export PATH := $(CURDIR)/.tools/venv/bin:$(CURDIR)/.tools/bin:$(PATH)
-CC ?= gcc
+# make always defines CC, so ?= would keep its cc.
+ifeq ($(origin CC),default)
+CC := gcc
+endif
 EXIM_VERSION ?= 4.100.2
 EXIM_VERSIONS := 4.100.2 4.100.3
 EXIM_TARGETS := $(addprefix exim-,$(EXIM_VERSIONS))
-WARNINGS := -Wall -Wextra -Wpedantic -Wformat=2 -Wshadow -Wconversion -Wsign-conversion -Wundef -Wcast-qual -Wwrite-strings -Wstrict-prototypes -Wmissing-prototypes -Werror=implicit-function-declaration
 .PHONY: all build $(EXIM_TARGETS) patch-apply
 all: build
 build:
-	python3 scripts/build-exim.py --version $(EXIM_VERSION) --cc $(if $(filter default,$(origin CC)),gcc,$(CC)) --source-root $(EXIM_SOURCE_ROOT)
+	python3 scripts/build-exim.py --version $(EXIM_VERSION) --cc $(CC) --source-root $(EXIM_SOURCE_ROOT)
 $(EXIM_TARGETS): exim-%:
 	$(MAKE) build EXIM_VERSION=$*
 patch-apply:
@@ -39,7 +42,7 @@ test: unit test-vectors test-build
 test-vectors:
 	$(MAKE) -C $(PROTOCOL) test-vectors
 integration: build
-	python3 tests/integration/minimal.py --version $(EXIM_VERSION) --cc $(if $(filter default,$(origin CC)),gcc,$(CC))
+	python3 tests/integration/minimal.py --version $(EXIM_VERSION) --cc $(CC)
 format fmt:
 	clang-format -i src/*.c src/*.h src/compat/*.h tests/unit/*.c
 format-check:
@@ -61,9 +64,9 @@ test-compilers:
 	done
 test-sanitize:
 	mkdir -p build
-	clang $(CPPFLAGS) -std=c11 $(WARNINGS) -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer src/event_socket.c $(PROTOCOL_C) tests/unit/test_event_socket.c -o build/test-sanitize
+	clang $(CPPFLAGS) $(SANITIZE) src/event_socket.c $(PROTOCOL_C) tests/unit/test_event_socket.c -o build/test-sanitize
 	./build/test-sanitize
-	clang -D_GNU_SOURCE=1 $(CPPFLAGS) -std=c11 $(WARNINGS) -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer $(SERVICE_C) $(PROTOCOL_C) tests/unit/test_service.c -o build/test-sanitize-service
+	clang -D_GNU_SOURCE=1 $(CPPFLAGS) $(SANITIZE) $(SERVICE_C) $(PROTOCOL_C) tests/unit/test_service.c -o build/test-sanitize-service
 	./build/test-sanitize-service
 
 .PHONY: check-protocol fetch-sources

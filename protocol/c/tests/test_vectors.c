@@ -27,7 +27,7 @@ static void same_frame(const exob_frame *a, const exob_frame *b) {
     }
 }
 int main(void) {
-    uint8_t encoded[EXOB_HEADER_SIZE + EXOB_MAX_PAYLOAD];
+    uint8_t encoded[EXOB_MAX_FRAME];
     for (size_t i = 0; i < sizeof(vectors) / sizeof(vectors[0]); ++i) {
         const struct vector *v = &vectors[i];
         exob_frame decoded;

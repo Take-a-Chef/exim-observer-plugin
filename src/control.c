@@ -39,19 +39,14 @@ static void send_error(int peer, const exob_field *request, uint16_t code) {
 static bool read_packet(int peer, uint8_t *wire, exob_frame *frame) {
     if (!observer_readable(peer, 2000))
         return false;
-    size_t cap = EXOB_HEADER_SIZE + EXOB_MAX_PAYLOAD;
-    ssize_t n = recv(peer, wire, cap, MSG_TRUNC | MSG_DONTWAIT);
-    uint16_t rc =
-        n <= 0 || (size_t)n > cap ? EXOB_ERROR_INVALID_FRAME : exob_decode(wire, (size_t)n, frame);
-    if (!rc && frame->version.minor != EXOB_MINOR)
-        rc = EXOB_ERROR_UNSUPPORTED_VERSION;
+    uint16_t rc = observer_receive(peer, wire, EXOB_MAX_FRAME, frame);
     if (rc)
         send_error(peer, NULL, rc);
     return !rc;
 }
 
 static bool handshake(int peer, uint64_t *caps) {
-    uint8_t wire[EXOB_HEADER_SIZE + EXOB_MAX_PAYLOAD];
+    uint8_t wire[EXOB_MAX_FRAME];
     exob_frame in;
     if (!read_packet(peer, wire, &in))
         return false;
@@ -257,6 +252,34 @@ static bool journal_absent(const uschar *id) {
     return lstat((const char *)journal, &st) < 0 && errno == ENOENT;
 }
 
+/* The caller holds the data lock and has read the header of the message. */
+static uint16_t add_envelope(reply *out, const uschar *id, bool only_pending) {
+    if (!journal_absent(id))
+        return EXOB_ERROR_MESSAGE_BUSY;
+    if (!sender_address || strpbrk((const char *)sender_address, "\r\n"))
+        return EXOB_ERROR_INVALID_REQUEST;
+    int n = snprintf((char *)out->bytes, sizeof(out->bytes), "%lld\n%s\n",
+                     (long long)received_time.tv_sec, sender_address);
+    if (n < 0 || (size_t)n >= sizeof(out->bytes))
+        return EXOB_ERROR_TEMPORARY_ERROR;
+    size_t used = (size_t)n;
+    for (int i = 0; i < recipients_count; ++i) {
+        const uschar *recipient = recipients_list[i].address;
+        if (strpbrk((const char *)recipient, "\r\n"))
+            return EXOB_ERROR_INVALID_REQUEST;
+        bool done = tree_search(tree_nonrecipients, recipient) != NULL;
+        if (only_pending && done)
+            continue;
+        n = snprintf((char *)out->bytes + used, sizeof(out->bytes) - used, "%d%s\n", done ? 1 : 0,
+                     recipient);
+        if (n < 0 || (size_t)n >= sizeof(out->bytes) - used)
+            return EXOB_ERROR_TEMPORARY_ERROR;
+        used += (size_t)n;
+    }
+    add_field(out, EXOB_FIELD_DATA, out->bytes, used);
+    return EXOB_ERROR_OK;
+}
+
 /* Each request owns a fresh process. Keep the data lock through the response. */
 static uint16_t inspect_message(reply *out, uint16_t kind, const uschar *id, uint64_t offset,
                                 uint64_t limit) {
@@ -279,32 +302,12 @@ static uint16_t inspect_message(reply *out, uint16_t kind, const uschar *id, uin
     if (lstat((const char *)path, &header_stat) < 0 || !S_ISREG(header_stat.st_mode) ||
         spool_read_header(name, kind == EXOB_MSG_MESSAGE_GET_HEADERS, TRUE) != spool_read_OK)
         return EXOB_ERROR_TEMPORARY_ERROR;
-    if (kind == EXOB_MSG_MESSAGE_ENVELOPE || kind == EXOB_MSG_QUEUE_PENDING) {
-        if (!journal_absent(id))
-            return EXOB_ERROR_MESSAGE_BUSY;
-        if (!sender_address || strpbrk((const char *)sender_address, "\r\n"))
-            return EXOB_ERROR_INVALID_REQUEST;
-        int n = snprintf((char *)out->bytes, sizeof(out->bytes), "%lld\n%s\n",
-                         (long long)received_time.tv_sec, sender_address);
-        if (n < 0 || (size_t)n >= sizeof(out->bytes))
-            return EXOB_ERROR_TEMPORARY_ERROR;
-        size_t used = (size_t)n;
-        for (int i = 0; i < recipients_count; ++i) {
-            const uschar *recipient = recipients_list[i].address;
-            if (strpbrk((const char *)recipient, "\r\n"))
-                return EXOB_ERROR_INVALID_REQUEST;
-            bool done = tree_search(tree_nonrecipients, recipient) != NULL;
-            if (kind == EXOB_MSG_QUEUE_PENDING && done)
-                continue;
-            n = snprintf((char *)out->bytes + used, sizeof(out->bytes) - used, "%d%s\n",
-                         done ? 1 : 0, recipient);
-            if (n < 0 || (size_t)n >= sizeof(out->bytes) - used)
-                return EXOB_ERROR_TEMPORARY_ERROR;
-            used += (size_t)n;
-        }
-        add_field(out, EXOB_FIELD_DATA, out->bytes, used);
-        if (kind == EXOB_MSG_MESSAGE_ENVELOPE)
-            return EXOB_ERROR_OK;
+    if (kind == EXOB_MSG_MESSAGE_ENVELOPE)
+        return add_envelope(out, id, false);
+    if (kind == EXOB_MSG_QUEUE_PENDING) {
+        uint16_t rc = add_envelope(out, id, true);
+        if (rc)
+            return rc;
     }
     if (kind == EXOB_MSG_QUEUE_GET || kind == EXOB_MSG_QUEUE_PENDING) {
         out->frozen = f.deliver_freeze ? 1 : 0;
@@ -558,52 +561,39 @@ static uint16_t mutate(int dir, int peer, const exob_frame *in, reply *out, cons
     return ok ? EXOB_ERROR_OK : EXOB_ERROR_TEMPORARY_ERROR;
 }
 
+#define COMMAND(name, gate) {EXOB_MSG_##name, EXOB_MSG_##name##_RESPONSE, (gate)}
+#define READ_COMMAND(name, cap) COMMAND(name, EXOB_CAP_CONTROL_V1 | (cap))
+#define CHANGE_COMMAND(name, cap) READ_COMMAND(name, EXOB_CAP_QUEUE_CONTROL | (cap))
 static const struct {
     uint16_t request, response;
     uint64_t gate;
 } commands[] = {
-    {EXOB_MSG_MESSAGE_ENVELOPE, EXOB_MSG_MESSAGE_ENVELOPE_RESPONSE,
-     EXOB_CAP_CONTROL_V1 | EXOB_CAP_ENVELOPE},
-    {EXOB_MSG_MESSAGE_MOVE, EXOB_MSG_MESSAGE_MOVE_RESPONSE,
-     EXOB_CAP_CONTROL_V1 | EXOB_CAP_QUEUE_CONTROL | EXOB_CAP_MOVE},
-    {EXOB_MSG_MESSAGE_ADD_RECIPIENT, EXOB_MSG_MESSAGE_ADD_RECIPIENT_RESPONSE,
-     EXOB_CAP_CONTROL_V1 | EXOB_CAP_QUEUE_CONTROL | EXOB_CAP_ADD_RECIPIENT},
-    {EXOB_MSG_MESSAGE_EDIT_SENDER, EXOB_MSG_MESSAGE_EDIT_SENDER_RESPONSE,
-     EXOB_CAP_CONTROL_V1 | EXOB_CAP_QUEUE_CONTROL | EXOB_CAP_EDIT_SENDER},
-    {EXOB_MSG_MESSAGE_BOUNCE, EXOB_MSG_MESSAGE_BOUNCE_RESPONSE,
-     EXOB_CAP_CONTROL_V1 | EXOB_CAP_QUEUE_CONTROL | EXOB_CAP_BOUNCE},
-    {EXOB_MSG_DIAGNOSTICS, EXOB_MSG_DIAGNOSTICS_RESPONSE,
-     EXOB_CAP_CONTROL_V1 | EXOB_CAP_DIAGNOSTICS},
-    {EXOB_MSG_QUEUE_STATS, EXOB_MSG_QUEUE_STATS_RESPONSE,
-     EXOB_CAP_CONTROL_V1 | EXOB_CAP_QUEUE_STATS},
-    {EXOB_MSG_QUEUE_PENDING, EXOB_MSG_QUEUE_PENDING_RESPONSE,
-     EXOB_CAP_CONTROL_V1 | EXOB_CAP_QUEUE_PENDING},
-    {EXOB_MSG_QUEUE_COUNT, EXOB_MSG_QUEUE_COUNT_RESPONSE, EXOB_CAP_QUEUE_COUNT},
-    {EXOB_MSG_QUEUE_LIST, EXOB_MSG_QUEUE_LIST_RESPONSE, EXOB_CAP_CONTROL_V1 | EXOB_CAP_QUEUE_LIST},
-    {EXOB_MSG_QUEUE_GET, EXOB_MSG_QUEUE_GET_RESPONSE, EXOB_CAP_CONTROL_V1 | EXOB_CAP_QUEUE_LIST},
-    {EXOB_MSG_MESSAGE_GET_HEADERS, EXOB_MSG_MESSAGE_GET_HEADERS_RESPONSE,
-     EXOB_CAP_CONTROL_V1 | EXOB_CAP_MESSAGE_HEADERS},
-    {EXOB_MSG_MESSAGE_GET_BODY, EXOB_MSG_MESSAGE_GET_BODY_RESPONSE,
-     EXOB_CAP_CONTROL_V1 | EXOB_CAP_MESSAGE_BODY},
-    {EXOB_MSG_MESSAGE_GET_LOG, EXOB_MSG_MESSAGE_GET_LOG_RESPONSE,
-     EXOB_CAP_CONTROL_V1 | EXOB_CAP_MESSAGE_LOG},
-    {EXOB_MSG_MESSAGE_FREEZE, EXOB_MSG_MESSAGE_FREEZE_RESPONSE,
-     EXOB_CAP_CONTROL_V1 | EXOB_CAP_QUEUE_CONTROL | EXOB_CAP_FREEZE},
-    {EXOB_MSG_MESSAGE_THAW, EXOB_MSG_MESSAGE_THAW_RESPONSE,
-     EXOB_CAP_CONTROL_V1 | EXOB_CAP_QUEUE_CONTROL | EXOB_CAP_THAW},
-    {EXOB_MSG_MESSAGE_REMOVE, EXOB_MSG_MESSAGE_REMOVE_RESPONSE,
-     EXOB_CAP_CONTROL_V1 | EXOB_CAP_QUEUE_CONTROL | EXOB_CAP_REMOVE},
-    {EXOB_MSG_MESSAGE_RETRY, EXOB_MSG_MESSAGE_RETRY_RESPONSE,
-     EXOB_CAP_CONTROL_V1 | EXOB_CAP_QUEUE_CONTROL | EXOB_CAP_RETRY},
-    {EXOB_MSG_MESSAGE_FORCE_DELIVERY, EXOB_MSG_MESSAGE_FORCE_DELIVERY_RESPONSE,
-     EXOB_CAP_CONTROL_V1 | EXOB_CAP_QUEUE_CONTROL | EXOB_CAP_FORCE_DELIVERY},
+    READ_COMMAND(MESSAGE_ENVELOPE, EXOB_CAP_ENVELOPE),
+    CHANGE_COMMAND(MESSAGE_MOVE, EXOB_CAP_MOVE),
+    CHANGE_COMMAND(MESSAGE_ADD_RECIPIENT, EXOB_CAP_ADD_RECIPIENT),
+    CHANGE_COMMAND(MESSAGE_EDIT_SENDER, EXOB_CAP_EDIT_SENDER),
+    CHANGE_COMMAND(MESSAGE_BOUNCE, EXOB_CAP_BOUNCE),
+    READ_COMMAND(DIAGNOSTICS, EXOB_CAP_DIAGNOSTICS),
+    READ_COMMAND(QUEUE_STATS, EXOB_CAP_QUEUE_STATS),
+    READ_COMMAND(QUEUE_PENDING, EXOB_CAP_QUEUE_PENDING),
+    COMMAND(QUEUE_COUNT, EXOB_CAP_QUEUE_COUNT),
+    READ_COMMAND(QUEUE_LIST, EXOB_CAP_QUEUE_LIST),
+    READ_COMMAND(QUEUE_GET, EXOB_CAP_QUEUE_LIST),
+    READ_COMMAND(MESSAGE_GET_HEADERS, EXOB_CAP_MESSAGE_HEADERS),
+    READ_COMMAND(MESSAGE_GET_BODY, EXOB_CAP_MESSAGE_BODY),
+    READ_COMMAND(MESSAGE_GET_LOG, EXOB_CAP_MESSAGE_LOG),
+    CHANGE_COMMAND(MESSAGE_FREEZE, EXOB_CAP_FREEZE),
+    CHANGE_COMMAND(MESSAGE_THAW, EXOB_CAP_THAW),
+    CHANGE_COMMAND(MESSAGE_REMOVE, EXOB_CAP_REMOVE),
+    CHANGE_COMMAND(MESSAGE_RETRY, EXOB_CAP_RETRY),
+    CHANGE_COMMAND(MESSAGE_FORCE_DELIVERY, EXOB_CAP_FORCE_DELIVERY),
 };
 
 static uint16_t dispatch(int dir, int peer, const exob_frame *in, reply *out, uint64_t caps) {
     size_t i = 0;
-    while (i < sizeof(commands) / sizeof(commands[0]) && commands[i].request != in->type)
+    while (i < nelem(commands) && commands[i].request != in->type)
         ++i;
-    if (i == sizeof(commands) / sizeof(commands[0]))
+    if (i == nelem(commands))
         return EXOB_ERROR_UNSUPPORTED_MESSAGE;
     if ((caps & commands[i].gate) != commands[i].gate)
         return EXOB_ERROR_UNSUPPORTED_CAPABILITY;
@@ -648,7 +638,7 @@ static uint16_t dispatch(int dir, int peer, const exob_frame *in, reply *out, ui
 static void serve(int dir, int peer, uint64_t caps) {
     if (!handshake(peer, &caps))
         return;
-    uint8_t wire[EXOB_HEADER_SIZE + EXOB_MAX_PAYLOAD];
+    uint8_t wire[EXOB_MAX_FRAME];
     exob_frame in;
     if (!read_packet(peer, wire, &in))
         return;
