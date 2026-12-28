@@ -8,7 +8,7 @@ GO_MODULE ?= github.com/Take-a-Chef/exim-observer-protocol
 GO_TOOLS_DIR := $(CURDIR)/.tools/bin
 GOLANGCI_VERSION := v2.16.0
 GOVULNCHECK_VERSION := v1.11.0
-NILAWAY_VERSION := v0.0.0-20261223161700-00f5cfdb2c05
+NILAWAY_VERSION := v0.0.0-20261228022306-5a29d8c0e87c
 
 .PHONY: tools-go tools-check-go lint-config lint-go nilaway vuln fmt-go
 tools-go:
