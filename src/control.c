@@ -503,30 +503,62 @@ static uint16_t replay(int dir, const char *path, const char *binding, size_t le
                                                             : EXOB_ERROR_TEMPORARY_ERROR;
 }
 
+enum { ARGUMENT_SIZE = 321 };
+
+/* Copy the queue or address that a change needs. The main queue has an empty name. */
+static uint16_t read_argument(const exob_frame *in, const exob_field *arg,
+                              char argument[ARGUMENT_SIZE]) {
+    memcpy(argument, arg->value, arg->length);
+    if (in->type == EXOB_MSG_MESSAGE_MOVE) {
+        if (!strcmp(argument, "default"))
+            argument[0] = 0;
+        else if (!named_queue(argument))
+            return EXOB_ERROR_PERMISSION_DENIED;
+        return strcmp(argument, (const char *)queue_name) ? EXOB_ERROR_OK
+                                                          : EXOB_ERROR_INVALID_REQUEST;
+    }
+    if (!strchr(argument, '@') ||
+        strspn(argument, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_.+@%=") !=
+            arg->length)
+        return EXOB_ERROR_INVALID_REQUEST;
+    return EXOB_ERROR_OK;
+}
+
+enum { ACTION_UNKNOWN, ACTION_OK = 90, ACTION_FAILED = 91 };
+
+/* Native delivery may fork transports or exit. Keep control descriptors out of that tree. */
+static int run_action(int dir, int peer, int record, uint16_t kind, const uschar *id,
+                      char *argument) {
+    pid_t pid = exim_fork(CUS "observer queue action");
+    if (pid < 0)
+        return ACTION_UNKNOWN;
+    if (!pid) {
+        close(record);
+        close(dir);
+        close(peer);
+        if (!freopen("/dev/null", "w", stdout))
+            _exit(1);
+        _exit(perform_action(kind, id, argument) ? ACTION_OK : ACTION_FAILED);
+    }
+    int status;
+    pid_t done;
+    do {
+        done = waitpid(pid, &status, 0);
+    } while (done < 0 && errno == EINTR);
+    return done == pid && WIFEXITED(status) ? WEXITSTATUS(status) : ACTION_UNKNOWN;
+}
+
 /* Publish the binding before invoking Exim. A missing result is never safe to retry. */
 static uint16_t mutate(int dir, int peer, const exob_frame *in, reply *out, const uschar *id) {
     const exob_field *token = observer_field(in, EXOB_FIELD_OPERATION_ID);
     char path[36] = "op-";
     memcpy(path + 3, token->value, 32);
     char binding[416];
-    char argument[321] = {0};
+    char argument[ARGUMENT_SIZE] = {0};
     const exob_field *arg = observer_field(in, EXOB_FIELD_ARGUMENT);
-    if (arg) {
-        memcpy(argument, arg->value, arg->length);
-        if (in->type == EXOB_MSG_MESSAGE_MOVE) {
-            if (!strcmp(argument, "default"))
-                argument[0] = 0;
-            else if (!named_queue(argument))
-                return EXOB_ERROR_PERMISSION_DENIED;
-            if (!strcmp(argument, (const char *)queue_name))
-                return EXOB_ERROR_INVALID_REQUEST;
-        } else if (!*argument || !strchr(argument, '@') || strpbrk(argument, "\r\n\t ,<>:;") ||
-                   strspn(
-                       argument,
-                       "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_.+@%=") !=
-                       arg->length)
-            return EXOB_ERROR_INVALID_REQUEST;
-    }
+    const uint16_t refused = arg ? read_argument(in, arg, argument) : EXOB_ERROR_OK;
+    if (refused)
+        return refused;
     int length = snprintf(binding, sizeof(binding), "%u %s%s%s%s%s\n", (unsigned)in->type, id,
                           *queue_name ? " queue=" : "", queue_name, arg ? " arg=" : "", argument);
     if (length < 1 || (size_t)length >= sizeof(binding))
@@ -540,31 +572,12 @@ static uint16_t mutate(int dir, int peer, const exob_frame *in, reply *out, cons
     }
     if (write(fd, binding, (size_t)length) != length || fsync(fd) < 0 || fsync(dir) < 0)
         return EXOB_ERROR_TEMPORARY_ERROR;
-    /* Native delivery may fork transports or exit. Keep control descriptors out of that tree. */
-    enum { ACTION_OK = 90, ACTION_FAILED = 91 };
-    pid_t pid = exim_fork(CUS "observer queue action");
-    if (pid < 0)
+    const int result = run_action(dir, peer, fd, in->type, id, argument);
+    if (result != ACTION_OK && result != ACTION_FAILED)
         return EXOB_ERROR_TEMPORARY_ERROR;
-    if (!pid) {
-        close(fd);
-        close(dir);
-        close(peer);
-        if (!freopen("/dev/null", "w", stdout))
-            _exit(1);
-        _exit(perform_action(in->type, id, argument) ? ACTION_OK : ACTION_FAILED);
-    }
-    int status;
-    pid_t done;
-    do {
-        done = waitpid(pid, &status, 0);
-    } while (done < 0 && errno == EINTR);
-    if (done != pid || !WIFEXITED(status) ||
-        (WEXITSTATUS(status) != ACTION_OK && WEXITSTATUS(status) != ACTION_FAILED))
+    if (write(fd, result == ACTION_OK ? "+" : "-", 1) != 1 || fsync(fd) < 0 || close(fd) < 0)
         return EXOB_ERROR_TEMPORARY_ERROR;
-    bool ok = WEXITSTATUS(status) == ACTION_OK;
-    if (write(fd, ok ? "+" : "-", 1) != 1 || fsync(fd) < 0 || close(fd) < 0)
-        return EXOB_ERROR_TEMPORARY_ERROR;
-    return ok ? EXOB_ERROR_OK : EXOB_ERROR_TEMPORARY_ERROR;
+    return result == ACTION_OK ? EXOB_ERROR_OK : EXOB_ERROR_TEMPORARY_ERROR;
 }
 
 #define COMMAND(name, gate) {EXOB_MSG_##name, EXOB_MSG_##name##_RESPONSE, (gate)}

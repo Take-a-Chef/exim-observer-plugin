@@ -425,6 +425,55 @@ static const char *acl_stage(int where) {
     }
 }
 
+static void put_client(audit_record *r) {
+    if (received_protocol)
+        put_attr(r, "protocol", token(received_protocol));
+    put_attr(r, "ip", (const char *)sender_host_address);
+    if (sender_host_port > 0)
+        put_number(r, "port", sender_host_port);
+}
+
+static void audit_accepted(audit_record *r, const uschar *from) {
+    if (from && !*from && message_reference)
+        put_attr(r, "original_id", (const char *)message_reference);
+    if (observer_audit_envelope && recipients_count > 0)
+        put_attr(r, "recipient", (const char *)recipients_list[0].address);
+}
+
+static void audit_rejected(audit_record *r, const uschar *reply) {
+    put_attr(r, "stage", acl_stage(observer_acl_where));
+    if (observer_audit_envelope && observer_acl_where == ACL_WHERE_RCPT)
+        put_attr(r, "recipient", (const char *)observer_acl_recipient);
+    smtp_result(r, (const char *)reply);
+}
+
+static void audit_queued(audit_record *r, const char *kind, const address_item *addr,
+                         const uschar *data) {
+    if (addr)
+        audit_delivery(r, addr, strcmp(kind, "delivered") != 0);
+    if (!strcmp(kind, "discarded") && observer_audit_envelope)
+        put_attr(r, "recipient", (const char *)data);
+    struct timeval now;
+    if (received_time.tv_sec > 0 && gettimeofday(&now, NULL) == 0) {
+        long long us = (long long)(now.tv_sec - received_time.tv_sec) * 1000000 + now.tv_usec -
+                       received_time.tv_usec;
+        if (us >= 0)
+            put_number(r, "queue_us", us);
+    }
+}
+
+/* The record of the acceptance carries the first recipient, and each other one has its own. */
+static void publish_recipients(const char *id, const char *sender) {
+    for (int i = 1; i < recipients_count; i++) {
+        audit_record r = {0};
+        put_attr(&r, "kind", "recipient");
+        put_attr(&r, "sender", sender);
+        put_attr(&r, "recipient", (const char *)recipients_list[i].address);
+        put_number(&r, "index", i + 1);
+        publish("msg:recipient", id, NULL, NULL, &r);
+    }
+}
+
 static void audit_capture(const char *event, const char *id, const uschar *data,
                           const char *details) {
     audit_record r = {0};
@@ -440,47 +489,18 @@ static void audit_capture(const char *event, const char *id, const uschar *data,
         put_attr(&r, "kind", kind);
         if (observer_audit_envelope && (accepted || addr || acl || !strcmp(kind, "discarded")))
             put_attr(&r, "sender", sender);
-        if (accepted || acl) {
-            if (received_protocol)
-                put_attr(&r, "protocol", token(received_protocol));
-            put_attr(&r, "ip", (const char *)sender_host_address);
-            if (sender_host_port > 0)
-                put_number(&r, "port", sender_host_port);
-        }
-        if (accepted) {
-            if (from && !*from && message_reference)
-                put_attr(&r, "original_id", (const char *)message_reference);
-            if (observer_audit_envelope && recipients_count > 0)
-                put_attr(&r, "recipient", (const char *)recipients_list[0].address);
-        } else if (acl) {
-            put_attr(&r, "stage", acl_stage(observer_acl_where));
-            if (observer_audit_envelope && observer_acl_where == ACL_WHERE_RCPT)
-                put_attr(&r, "recipient", (const char *)observer_acl_recipient);
-            smtp_result(&r, (const char *)data);
-        } else {
-            if (addr)
-                audit_delivery(&r, addr, strcmp(kind, "delivered") != 0);
-            if (!strcmp(kind, "discarded") && observer_audit_envelope)
-                put_attr(&r, "recipient", (const char *)data);
-            struct timeval now;
-            if (received_time.tv_sec > 0 && gettimeofday(&now, NULL) == 0) {
-                long long us = (long long)(now.tv_sec - received_time.tv_sec) * 1000000 +
-                               now.tv_usec - received_time.tv_usec;
-                if (us >= 0)
-                    put_number(&r, "queue_us", us);
-            }
-        }
+        if (accepted || acl)
+            put_client(&r);
+        if (accepted)
+            audit_accepted(&r, from);
+        else if (acl)
+            audit_rejected(&r, data);
+        else
+            audit_queued(&r, kind, addr, data);
     }
     publish(event, id, accepted ? tracking_id : NULL, details, &r);
     if (accepted && kind && observer_audit_envelope)
-        for (int i = 1; i < recipients_count; i++) {
-            audit_record recipient = {0};
-            put_attr(&recipient, "kind", "recipient");
-            put_attr(&recipient, "sender", sender);
-            put_attr(&recipient, "recipient", (const char *)recipients_list[i].address);
-            put_number(&recipient, "index", i + 1);
-            publish("msg:recipient", id, NULL, NULL, &recipient);
-        }
+        publish_recipients(id, sender);
 }
 
 static void observer_native_event(const uschar *event, const uschar *data) {
