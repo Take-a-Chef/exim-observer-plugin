@@ -66,5 +66,5 @@ malformed frame. Decoder failure returns no usable partial object.
 A fixed header avoids a second variable-length parser. Reserved flags do not
 implicitly enable extensions. Compatible additions use optional TLVs and negotiated
 capabilities; header-layout changes need a new major. The 64 KiB cap bounds parser
-work and memory and is ample for this milestone. Message bodies and large queue
-listings need a future bounded chunking design; they cannot bypass this cap.
+work and memory. The [control extension](control.md) reads message bodies in bounded
+chunks and queue listings in pages; they cannot bypass this cap.

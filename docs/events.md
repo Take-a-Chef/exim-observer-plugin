@@ -63,11 +63,12 @@ Set observer_audit and observer_wal together only after deploying an agent
 with private event storage and an audit output (JSONL or direct Loki audit export).
 Enable observer_audit_envelope for full envelope
 addresses, observer_audit_delivery for recipient outcomes, observer_audit_smtp
-for SMTP status and rejection metadata, and observer_audit_queue for lifecycle
-events. The first accepted recipient shares the acceptance event. Each further
-recipient uses msg:recipient with a one-based index. An address that is not UTF-8
-is left out and marks the record with `incomplete=1`. These attributes and the
-private spool contain personal data. No message content is required.
+for SMTP status and rejection metadata, and observer_audit_queue for completed,
+discarded, frozen, thawed and removed messages. The first accepted recipient
+shares the acceptance event. Each further recipient uses msg:recipient with a
+one-based index. An address that is not UTF-8 is left out and marks the record
+with `incomplete=1`. These attributes and the private spool contain personal
+data. No message content is required.
 
 Only submit.sock accepts privileged delivery processes in addition to the
 service UID. The agent and control sockets retain their same-UID checks.
@@ -99,8 +100,8 @@ after changing it. The same submit.sock credential rules apply to reports and na
 
 Use a separate unseen router before the normal delivery router, scoped to
 dedicated local mailboxes with a trusted ingress policy. The following
-example needs the pipe transport. Substitute the domain, local parts, worker
-account and socket path used by the installation. Keep ordinary delivery
+example needs the pipe transport. Substitute the agent command, domain, local parts,
+worker account and socket path used by the installation. Keep ordinary delivery
 configured for these addresses.
 
 ```exim
@@ -116,7 +117,7 @@ observer_reports:
 # transports
 observer_report_pipe:
   driver = pipe
-  command = /usr/bin/exim-observer-agent report -socket /var/lib/exim-observer/submit.sock -id $message_exim_id
+  command = /usr/bin/observer-agent report -socket /var/lib/exim-observer/submit.sock -id $message_exim_id
   user = mail
   group = mail
   message_prefix =

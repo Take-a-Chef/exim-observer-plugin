@@ -33,6 +33,7 @@ Native events require explicit negotiation of bit 15. Local submissions stay off
 
 A client must check that a reply matches its request: the operation, request and
 operation IDs, page ordering, cursors and inspection response size. Apply
-negotiation and peer checks separately. The draft list fixture now starts before the first returned ID.
+negotiation and peer checks separately. In the draft list fixture the request cursor
+precedes the first returned ID.
 
 See [operational extensions](adr/0008-operations.md) for additional negotiated 0.1 commands, event attributes and durable acknowledgements.

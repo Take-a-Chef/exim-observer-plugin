@@ -1,8 +1,8 @@
 # Exim Observer Plugin
 
-Experimental native C integration for Exim Observer. The first milestone provides
-source analysis, a loadable misc module, a generic native event hook, a fail-open
-Unix socket handshake, and a build and integration test harness.
+Experimental native C integration for Exim Observer: a loadable misc module, a
+generic native event hook, an event worker and a control service for a local agent,
+with a build and integration test harness.
 
 The minimum and default Exim version is **4.100.2**. The build also supports
 **4.100.3**. Each release needs its own verified sources and rebuilt module.
@@ -63,7 +63,6 @@ scope and the optional mutual TLS tests.
 - [Architecture](docs/architecture.md), [protocol boundary](docs/protocol.md),
   [security](docs/security.md), [contribution process](CONTRIBUTING.md)
 - [Exim Observer Protocol](protocol/README.md)
-- [Exim Observer](https://github.com/Take-a-Chef/exim-observer)
 
 Python is used only for build/test tooling. Runtime plugin and codec code are C.
 

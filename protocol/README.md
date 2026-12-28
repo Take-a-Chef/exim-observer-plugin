@@ -31,7 +31,7 @@ HTTP, WebUI, or Prometheus implementation.
 - [Shared fixtures](testdata/README.md) and [decisions](docs/adr/README.md)
 - [Development setup](../docs/building.md) and [change process](../CONTRIBUTING.md#protocol-changes)
 
-With a C11 compiler and Python 3.10+ installed, normal tests are local and need no
+With a C11 compiler and Python 3.12 or later installed, normal tests are local and need no
 network. Run them in this directory:
 
 ```sh

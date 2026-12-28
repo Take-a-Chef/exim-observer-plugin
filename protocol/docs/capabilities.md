@@ -53,8 +53,8 @@ necessary but never sufficient for authorization. Tracking does not imply events
 queue-control does not imply freeze, thaw, remove, or force-delivery. See [control](control.md) for all command gates.
 Engagement, DSN, capability updates and heartbeat remain reserved.
 
-`Negotiate` / `exob_negotiate` return the raw intersection, including shared unknown
-bits, and do not validate an ACK or authorize operations. This separation keeps
+`exob_negotiate` returns the raw intersection, including shared unknown
+bits, and does not validate an ACK or authorize operations. This separation keeps
 the protocol foundation independent of agent/server session implementations.
 
 See [operational extensions](adr/0008-operations.md) for bits 18–26,

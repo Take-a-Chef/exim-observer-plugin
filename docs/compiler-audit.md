@@ -1,21 +1,21 @@
 # Compiler audit
 
-Local Linux amd64 run on 2026-12-22, GCC 16.2.1 and Clang 23.1.8.
-`make check-all` ran `make test-compilers`. All four full builds and SMTP
-integrations passed. The standalone C tests also passed with each compiler
-and `-Werror`.
+Local Linux amd64 run of the `make test-compilers` matrix on 2026-12-28, GCC 16.2.1
+and Clang 23.1.8. All four full builds and SMTP integrations passed. The standalone C
+tests also passed with each compiler and `-Werror`.
 
 | Exim    | Compiler | Plugin warnings | Plugin errors | Patched Exim warnings | Patched Exim errors |
 | ------- | -------- | --------------- | ------------- | --------------------- | ------------------- |
 | 4.100.2 | GCC      | 0               | 0             | 3                     | 0                   |
 | 4.100.3 | GCC      | 0               | 0             | 3                     | 0                   |
-| 4.100.2 | Clang    | 0               | 0             | 183                   | 0                   |
-| 4.100.3 | Clang    | 0               | 0             | 183                   | 0                   |
+| 4.100.2 | Clang    | 0               | 0             | 184                   | 0                   |
+| 4.100.3 | Clang    | 0               | 0             | 184                   | 0                   |
 
 Counts are compiler diagnostic lines containing `warning:` or `error:`, not the
 compiler's summary lines. Results apply to these compilers and the documented
 minimal build configuration; optional TLS/authentication/filter configurations
-and other toolchains are not covered by this audit. Hosted CI has not been run.
+and other toolchains are not covered by this audit. Hosted CI runs the same matrix with
+the compilers of Ubuntu 24.04 and does not count the warnings of Exim.
 
 ## Enforcement and evidence
 

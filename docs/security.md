@@ -19,6 +19,6 @@ transmits no application data.
 Do not install these test binaries setuid or run integration against a real spool.
 Test configurations deliberately accept all recipients in their private stdio SMTP
 session. The minimal build disables TLS and optional modules; it is not an MTA
-installation recipe. Reference sources and protocol revision are checksum/revision
-checked. All modules must be rebuilt for the private OBS3 ABI; magic checks are
+installation recipe. Reference sources are checked against their recorded SHA-256
+digests. All modules must be rebuilt for the private OBS3 ABI; magic checks are
 not bypassed.

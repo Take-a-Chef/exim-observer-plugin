@@ -147,42 +147,43 @@ Do not create the listener in module init or each SMTP child. Listener and accep
 peers must be nonblocking, CLOEXEC and credential-checked with SO_PEERCRED. Bound
 client count, work per poll iteration and outstanding workers. Expensive queue
 scans/delivery must never run synchronously in this loop. No pthread is needed.
+Observer needs no such extension: its [event worker](adr/0005-event-worker.md) and its
+[control service](adr/0008-control.md) are separate processes that own their sockets.
 
 The prohibition on invoking the Exim executable rules out copying the daemon's
 normal privilege-regaining re-exec path into Observer. Advertise delivery-control
 capabilities only when the current configuration/context can safely execute them;
 do not circumvent the native privilege model.
 
-## Patch plan and minimum compatibility layer
+## Patches and minimum compatibility layer
 
-1. `src/readconf.c`: sorted Observer option aliases following existing misc-module
+1. Patch 0001, `src/readconf.c`: sorted Observer option aliases following existing misc-module
    conventions with opt_misc_module.
    No second configuration parser is needed. This is the sole patch needed to
    load/configure an externally built minimal module.
-2. For event dispatch: `src/structs.h` (append void callback, new local ABI magic),
+2. Patch 0002, event dispatch: `src/structs.h` (append void callback, new local ABI magic),
    `src/functions.h` (dispatch/listener declarations), `src/drtables.c` (dispatch
    loaded callbacks), `src/deliver.c` (call before native action guard). Preserve
    errno around observers. Existing action return/errnop behavior stays intact.
-3. To remove gated event blind spots: `src/transports/smtp.c`, `src/dns.c`,
+3. Patch 0008, gated event blind spots: `src/transports/smtp.c`, `src/dns.c`,
    `src/queue.c`, `src/deliver.c`, and TLS backend registration/verify guards in
    `src/tls-openssl.c` / `src/tls-gnu.c`. Apply only scoped listener-aware changes,
-   never an unrelated formatting pass. Patch 0008 covers these guards and adds smtp_handle_acl_fail and post_process_one notifications. See [events](events.md) for TLS coverage.
-4. Later lifecycle hooks: `src/receive.c` needs a pre-spool header callback and a
-   separately gated post-close acceptance notification. Recipient/rejection and
-   local-defer coverage require distinct audited hooks. Freeze/thaw notification
-   belongs after successful queue_action writes.
-5. Later daemon integration: `src/daemon.c`, `src/structs.h`, `src/functions.h`,
-   `src/drtables.c`, with explicit poll capacity and lifecycle accounting.
-6. Later bounded queue iteration: `src/queue.c` / `src/functions.h`; current
-   static scanner cannot satisfy bounded pagination unchanged.
+   never an unrelated formatting pass. The patch also adds notifications in
+   smtp_handle_acl_fail and post_process_one. See [events](events.md) for TLS coverage.
+4. Lifecycle hooks: in `src/receive.c`, patch 0009 adds the pre-spool header callback
+   and patch 0007 the separately gated post-close acceptance notification. Patch 0016
+   raises the freeze and thaw notifications after successful queue_action writes.
+5. Daemon counters: patch 0012 answers one more request in `src/daemon.c` and adds no
+   descriptor to its poll loop.
 
+Bounded queue iteration needs no patch. The static scanner of `src/queue.c` cannot
+satisfy bounded pagination, so the control service reads the spool directories itself.
 The compatibility header enforces the minimum Exim version and wraps debug selection.
-Do not add queue/message wrappers until a protocol schema and worker model exist.
 
 ## Service mode and event identity
 
 On both releases patch 0005 adds the service callback to misc_module_info
-and dispatches it after tcp_init in src/exim.c. The new private ABI is OBS2.
+and dispatches it after tcp_init in src/exim.c. It changed the private ABI to OBS2.
 The worker owns its descriptors and sequence state separately from the SMTP
 daemon. See [ADR 0005](adr/0005-event-worker.md).
 
@@ -263,3 +264,12 @@ survives dispatch. The acceptance hook reports receive_msg's logged msg_size.
 smtp_handle_acl_fail reports the final code after smtp_message_code.
 retry_update reports next_try after successful dbfn_write. Module status is
 read only from already loaded misc-module var_entry string pointers.
+
+Patches 0014 and 0016 on both releases register the WAL and audit options. Patch 0016
+sets observer_acl_where while smtp_handle_acl_fail raises its event, and
+observer_acl_recipient around the call for a refused RCPT. queue_action raises
+msg:frozen, msg:thawed and msg:removed, and deliver_message raises msg:frozen and
+msg:thawed for its own changes. msg:discarded covers a blackholed message in
+receive_msg, a message that the system filter discards and an address that a router
+discards. A blackholed message also raises msg:complete, because it never reaches a
+delivery process.
