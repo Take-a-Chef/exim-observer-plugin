@@ -1,0 +1,24 @@
+{
+  "name": "bad-queue",
+  "protocol_version": "0.1",
+  "semantic": {
+    "major": 0,
+    "minor": 1,
+    "type": 514,
+    "flags": 0,
+    "sequence": 0,
+    "fields": [
+      {
+        "id": 5,
+        "hex": "0000000000000001"
+      },
+      {
+        "id": 24,
+        "hex": "612f62"
+      }
+    ]
+  },
+  "expected_decoded": null,
+  "expected_error": 5,
+  "binary_hex": "45584f42000102020000000000000013000000000000000000050008000000000000000100180003612f62"
+}

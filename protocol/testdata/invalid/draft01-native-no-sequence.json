@@ -1,0 +1,32 @@
+{
+  "name": "native-no-sequence",
+  "protocol_version": "0.1",
+  "semantic": {
+    "major": 0,
+    "minor": 1,
+    "type": 273,
+    "flags": 0,
+    "sequence": 0,
+    "fields": [
+      {
+        "id": 6,
+        "hex": "6d782d31"
+      },
+      {
+        "id": 10,
+        "hex": "6576656e742d37"
+      },
+      {
+        "id": 11,
+        "hex": "000000000000002a"
+      },
+      {
+        "id": 16,
+        "hex": "6d73673a64656c6976657279"
+      }
+    ]
+  },
+  "expected_decoded": null,
+  "expected_error": 5,
+  "binary_hex": "45584f4200010111000000000000002f0000000000000000000600046d782d31000a00076576656e742d37000b0008000000000000002a0010000c6d73673a64656c6976657279"
+}

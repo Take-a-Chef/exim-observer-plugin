@@ -1,0 +1,58 @@
+commands:
+  - id: 1
+    name: QUEUE_LIST
+    status: implemented
+  - id: 2
+    name: QUEUE_COUNT
+    status: implemented
+  - id: 3
+    name: QUEUE_GET
+    status: implemented
+  - id: 4
+    name: MESSAGE_FREEZE
+    status: implemented
+  - id: 5
+    name: MESSAGE_THAW
+    status: implemented
+  - id: 6
+    name: MESSAGE_REMOVE
+    status: implemented
+  - id: 7
+    name: MESSAGE_RETRY
+    status: implemented
+  - id: 8
+    name: MESSAGE_FORCE_DELIVERY
+    status: implemented
+  - id: 9
+    name: MESSAGE_GET_HEADERS
+    status: implemented
+  - id: 10
+    name: MESSAGE_GET_BODY
+    status: implemented
+  - id: 11
+    name: MESSAGE_GET_LOG
+    status: implemented
+  - id: 12
+    name: QUEUE_STATS
+    status: implemented
+  - id: 13
+    name: MESSAGE_ENVELOPE
+    status: implemented
+  - id: 14
+    name: DIAGNOSTICS
+    status: implemented
+  - id: 15
+    name: MESSAGE_MOVE
+    status: implemented
+  - id: 16
+    name: MESSAGE_ADD_RECIPIENT
+    status: implemented
+  - id: 17
+    name: MESSAGE_EDIT_SENDER
+    status: implemented
+  - id: 18
+    name: MESSAGE_BOUNCE
+    status: implemented
+  - id: 19
+    name: QUEUE_PENDING
+    status: implemented

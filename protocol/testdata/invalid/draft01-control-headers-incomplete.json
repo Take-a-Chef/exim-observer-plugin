@@ -1,0 +1,20 @@
+{
+  "name": "control-headers-incomplete",
+  "protocol_version": "0.1",
+  "semantic": {
+    "major": 0,
+    "minor": 1,
+    "type": 777,
+    "flags": 0,
+    "sequence": 0,
+    "fields": [
+      {
+        "id": 5,
+        "hex": "0000000000000001"
+      }
+    ]
+  },
+  "expected_decoded": null,
+  "expected_error": 5,
+  "binary_hex": "45584f4200010309000000000000000c0000000000000000000500080000000000000001"
+}

@@ -1,0 +1,24 @@
+{
+  "name": "control-zero-limit",
+  "protocol_version": "0.1",
+  "semantic": {
+    "major": 0,
+    "minor": 1,
+    "type": 513,
+    "flags": 0,
+    "sequence": 0,
+    "fields": [
+      {
+        "id": 5,
+        "hex": "0000000000000001"
+      },
+      {
+        "id": 18,
+        "hex": "0000000000000000"
+      }
+    ]
+  },
+  "expected_decoded": null,
+  "expected_error": 5,
+  "binary_hex": "45584f420001020100000000000000180000000000000000000500080000000000000001001200080000000000000000"
+}

@@ -1,0 +1,20 @@
+{
+  "name": "control-envelope-missing",
+  "protocol_version": "0.1",
+  "semantic": {
+    "major": 0,
+    "minor": 1,
+    "type": 781,
+    "flags": 0,
+    "sequence": 0,
+    "fields": [
+      {
+        "id": 8,
+        "hex": "3161626344452d30303030303030303030312d61423032"
+      }
+    ]
+  },
+  "expected_decoded": null,
+  "expected_error": 5,
+  "binary_hex": "45584f420001030d000000000000001b0000000000000000000800173161626344452d30303030303030303030312d61423032"
+}

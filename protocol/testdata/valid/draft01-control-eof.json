@@ -1,0 +1,40 @@
+{
+  "name": "control-eof",
+  "protocol_version": "0.1",
+  "semantic": {
+    "major": 0,
+    "minor": 1,
+    "type": 1034,
+    "flags": 0,
+    "sequence": 0,
+    "fields": [
+      {
+        "id": 5,
+        "hex": "0000000000000001"
+      },
+      {
+        "id": 19,
+        "hex": ""
+      }
+    ]
+  },
+  "expected_decoded": {
+    "major": 0,
+    "minor": 1,
+    "type": 1034,
+    "flags": 0,
+    "sequence": 0,
+    "fields": [
+      {
+        "id": 5,
+        "hex": "0000000000000001"
+      },
+      {
+        "id": 19,
+        "hex": ""
+      }
+    ]
+  },
+  "expected_error": 0,
+  "binary_hex": "45584f420001040a0000000000000010000000000000000000050008000000000000000100130000"
+}

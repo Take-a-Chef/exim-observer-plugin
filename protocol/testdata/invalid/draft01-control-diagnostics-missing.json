@@ -1,0 +1,15 @@
+{
+  "name": "control-diagnostics-missing",
+  "protocol_version": "0.1",
+  "semantic": {
+    "major": 0,
+    "minor": 1,
+    "type": 782,
+    "flags": 0,
+    "sequence": 0,
+    "fields": []
+  },
+  "expected_decoded": null,
+  "expected_error": 5,
+  "binary_hex": "45584f420001030e00000000000000000000000000000000"
+}

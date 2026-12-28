@@ -1,0 +1,24 @@
+{
+  "name": "event-ack-zero",
+  "protocol_version": "0.1",
+  "semantic": {
+    "major": 0,
+    "minor": 1,
+    "type": 4,
+    "flags": 0,
+    "sequence": 0,
+    "fields": [
+      {
+        "id": 6,
+        "hex": "6d782d31"
+      },
+      {
+        "id": 27,
+        "hex": "0000000000000000"
+      }
+    ]
+  },
+  "expected_decoded": null,
+  "expected_error": 5,
+  "binary_hex": "45584f420001000400000000000000140000000000000000000600046d782d31001b00080000000000000000"
+}

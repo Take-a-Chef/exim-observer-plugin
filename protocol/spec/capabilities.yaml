@@ -1,0 +1,61 @@
+capabilities:
+  - id: 0
+    name: EVENTS
+  - id: 1
+    name: TRACKING
+  - id: 2
+    name: QUEUE_LIST
+  - id: 3
+    name: QUEUE_CONTROL
+  - id: 4
+    name: MESSAGE_HEADERS
+  - id: 5
+    name: MESSAGE_BODY
+  - id: 6
+    name: MESSAGE_LOG
+  - id: 7
+    name: FORCE_DELIVERY
+  - id: 8
+    name: FREEZE
+  - id: 9
+    name: THAW
+  - id: 10
+    name: REMOVE
+  - id: 11
+    name: BOUNCE
+  - id: 12
+    name: DSN
+  - id: 13
+    name: ENGAGEMENT
+  - id: 14
+    name: QUEUE_COUNT
+  - id: 15
+    name: NATIVE_EVENTS
+  - id: 16
+    name: CONTROL_V1
+  - id: 17
+    name: RETRY
+  - id: 18
+    name: EVENT_DETAILS
+  - id: 19
+    name: DURABLE_EVENTS
+  - id: 20
+    name: NAMED_QUEUE
+  - id: 21
+    name: QUEUE_STATS
+  - id: 22
+    name: ENVELOPE
+  - id: 23
+    name: DIAGNOSTICS
+  - id: 24
+    name: MOVE
+  - id: 25
+    name: ADD_RECIPIENT
+  - id: 26
+    name: EDIT_SENDER
+  - id: 27
+    name: AUDIT_EVENTS
+  - id: 28
+    name: QUEUE_PENDING
+  - id: 29
+    name: AUDIT_REPORTS

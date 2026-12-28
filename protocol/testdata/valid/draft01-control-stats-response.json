@@ -1,0 +1,40 @@
+{
+  "name": "control-stats-response",
+  "protocol_version": "0.1",
+  "semantic": {
+    "major": 0,
+    "minor": 1,
+    "type": 1036,
+    "flags": 0,
+    "sequence": 0,
+    "fields": [
+      {
+        "id": 5,
+        "hex": "0000000000000001"
+      },
+      {
+        "id": 19,
+        "hex": "7b7d"
+      }
+    ]
+  },
+  "expected_decoded": {
+    "major": 0,
+    "minor": 1,
+    "type": 1036,
+    "flags": 0,
+    "sequence": 0,
+    "fields": [
+      {
+        "id": 5,
+        "hex": "0000000000000001"
+      },
+      {
+        "id": 19,
+        "hex": "7b7d"
+      }
+    ]
+  },
+  "expected_error": 0,
+  "binary_hex": "45584f420001040c00000000000000120000000000000000000500080000000000000001001300027b7d"
+}
