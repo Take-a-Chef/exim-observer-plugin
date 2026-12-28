@@ -64,6 +64,12 @@ Software version and wire-protocol version are independent. All work is experime
 
 - Stop both services from spinning when no file descriptor is free.
 
+- Keep the audit events of a message with many recipients. The submission socket
+  queued 64 events; it now queues as many as the kernel allows.
+
+- Open another agent session for the event that finds the previous one closed. In
+  best-effort mode that event was lost, and with the WAL it waited one second.
+
 - Set aside a durable event that the agent rejects permanently. It no longer blocks
   later events. `events.status` reports how many are kept.
 

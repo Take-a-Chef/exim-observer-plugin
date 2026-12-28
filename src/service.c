@@ -55,7 +55,8 @@ int observer_listener(int dir, const char *path, const char *name) {
     mode_t mask = umask(0177);
     int rc = bind(fd, (struct sockaddr *)&addr, sizeof(addr));
     umask(mask);
-    if (rc < 0 || listen(fd, 64) < 0) {
+    /* Exim cannot wait. The events of a burst queue here while the worker syncs each one. */
+    if (rc < 0 || listen(fd, SOMAXCONN) < 0) {
         close(fd);
         return -1;
     }
@@ -207,7 +208,11 @@ static bool reserve(int dir, uint64_t seq) {
 }
 
 static bool negotiate(observer_event_socket *state, const char *agent) {
+    const bool open = state->ready;
     observer_socket_step(state, agent);
+    /* The agent may have closed an idle session after the last event. */
+    if (open && !state->ready)
+        observer_socket_step(state, agent);
     if (state->fd >= 0 && !state->ready) {
         if (observer_readable(state->fd, 500))
             observer_socket_step(state, agent);

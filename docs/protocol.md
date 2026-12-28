@@ -11,8 +11,8 @@ receiver that negotiates AUDIT_EVENTS. Keep the WAL and replay store private.
 The event worker never sends message headers or free-form SMTP replies.
 
 In the default best-effort mode the event connection is send-only after
-HELLO_ACK. Unexpected inbound data invalidates the session. A later event
-can reconnect. With the [write-ahead log](#optional-write-ahead-log) enabled,
+HELLO_ACK. Unexpected inbound data invalidates the session. The next event
+opens another one. With the [write-ahead log](#optional-write-ahead-log) enabled,
 the worker requires DURABLE_EVENTS and waits for an EVENT_ACK matching each
 record before removing it. A permanent rejection moves a record to the
 rejected set when space permits. Other unacknowledged records stay pending.
@@ -109,9 +109,11 @@ wal.new or sequence.new write with the service stopped before recovery.
 
 The worker retains up to 16384 records of at most 6144 bytes each. At capacity
 it drops new observations. events.status reports pending, worker drops and
-sample time in seconds, followed by the number of rejected files. Drops reset at worker restart. Socket loss before the
-worker receives a record is outside this count. Monitor both queue capacity
-and free inodes. SMTP callbacks remain nonblocking. Timeouts, crashes before
+sample time in seconds, followed by the number of rejected files. Drops reset
+at worker restart. The kernel queues up to `net.core.somaxconn` submissions
+while the worker syncs the previous ones. A longer burst loses observations.
+Socket loss before the worker receives a record is outside this count.
+Monitor both queue capacity and free inodes. SMTP callbacks remain nonblocking. Timeouts, crashes before
 publication and disk faults can still leave sequence gaps.
 
 Rejected files hold the original event, including private audit data. A producer
