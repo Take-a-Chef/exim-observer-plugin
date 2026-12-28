@@ -421,6 +421,18 @@ typedef struct {
     observer_event_socket state;
 } worker;
 
+/* Whether the worker can store or forward this submission now. */
+static bool admit(worker *w, const exob_field *name, const exob_field *id, bool audit) {
+    const bool accepted = field_is(name, "msg:accepted");
+    if (w->pending.count == WAL_LIMIT || (accepted && !id) || (audit && !w->durable) ||
+        (is_report(name) && (!w->reports || !id || !audit)))
+        return false;
+    if (w->durable)
+        return true;
+    const uint64_t required = EXOB_CAP_EVENTS | (accepted ? 0 : EXOB_CAP_NATIVE_EVENTS);
+    return negotiate(&w->state, w->agent) && (w->state.negotiated & required) == required;
+}
+
 /* Take one submission from peer. Return false only when the worker cannot go on. */
 static bool collect(worker *w, int peer) {
     uint8_t buf[EXOB_LOCAL_AUDIT_MAX_FRAME];
@@ -434,15 +446,8 @@ static bool collect(worker *w, int peer) {
     const exob_field *stamp = observer_field(&in, EXOB_FIELD_TIMESTAMP);
     if (!name || !stamp)
         return true;
-    const bool report = is_report(name), accepted = field_is(name, "msg:accepted");
-    uint64_t required = EXOB_CAP_EVENTS;
-    if (!accepted)
-        required |= EXOB_CAP_NATIVE_EVENTS;
     const exob_field *audit = observer_field(&in, EXOB_FIELD_AUDIT);
-    if ((report && (!w->reports || !id || !audit)) || (audit && !w->durable) || (accepted && !id) ||
-        w->pending.count == WAL_LIMIT ||
-        (!w->durable &&
-         (!negotiate(&w->state, w->agent) || (w->state.negotiated & required) != required))) {
+    if (!admit(w, name, id, audit != NULL)) {
         ++w->pending.dropped;
         return true;
     }
@@ -451,6 +456,7 @@ static bool collect(worker *w, int peer) {
     ++w->seq;
     char key[96];
     (void)snprintf(key, sizeof(key), "%s:%" PRIu64, w->server, w->seq);
+    const bool accepted = field_is(name, "msg:accepted");
     exob_frame out = {.version = {EXOB_MAJOR, EXOB_MINOR},
                       .type = accepted ? EXOB_MSG_MESSAGE_ACCEPTED : EXOB_MSG_NATIVE_EVENT,
                       .sequence = w->seq};
@@ -472,7 +478,7 @@ static bool collect(worker *w, int peer) {
     if (w->durable) {
         if (!persist(w->dir, &w->pending, &out))
             return false;
-        if (report)
+        if (is_report(name))
             acknowledge_report(peer, w->server, w->seq);
     } else if (!observer_send(w->state.fd, &out)) {
         ++w->pending.dropped;

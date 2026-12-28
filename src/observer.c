@@ -295,6 +295,39 @@ static const char *diagnostic_hint(const char *msg) {
     return NULL;
 }
 
+/* The reason that a native error code proves, or NULL. */
+static const char *errno_reason(int code) {
+    switch (code) {
+    case ERRNO_RRETRY:
+    case ERRNO_LRETRY:
+    case ERRNO_HRETRY:
+        return "retry_wait";
+    case ERRNO_UNKNOWNHOST:
+    case ERRNO_DNSDEFER:
+        return "dns_failure";
+    case ETIMEDOUT:
+    case ERRNO_CONNECTTIMEOUT:
+        return "timeout";
+    case ECONNREFUSED:
+        return "refused";
+    case ERRNO_TLSFAILURE:
+    case ERRNO_TLSREQUIRED:
+        return "tls_failure";
+    case ERRNO_AUTHFAIL:
+    case ERRNO_AUTHPROB:
+        return "auth_failure";
+    case ERRNO_NOROUTER:
+        return "no_route";
+    case ERRNO_EXIMQUOTA:
+    case EDQUOT:
+        return "mailbox_full";
+    case ENOSPC:
+        return "local";
+    default:
+        return NULL;
+    }
+}
+
 static void audit_delivery(audit_record *r, const address_item *addr, bool failed) {
     const address_item *root = original_address(addr);
     if (observer_audit_envelope) {
@@ -317,47 +350,10 @@ static void audit_delivery(audit_record *r, const address_item *addr, bool faile
     if (addr->basic_errno)
         put_number(r, "error", addr->basic_errno);
     const char *msg = (const char *)addr->message;
-    const char *reason = NULL;
-    switch (addr->basic_errno) {
-    case ERRNO_RRETRY:
-    case ERRNO_LRETRY:
-    case ERRNO_HRETRY:
-        reason = "retry_wait";
-        break;
-    case ERRNO_UNKNOWNHOST:
-    case ERRNO_DNSDEFER:
-        reason = "dns_failure";
-        break;
-    case ETIMEDOUT:
-    case ERRNO_CONNECTTIMEOUT:
-        reason = "timeout";
-        break;
-    case ECONNREFUSED:
-        reason = "refused";
-        break;
-    case ERRNO_TLSFAILURE:
-    case ERRNO_TLSREQUIRED:
-        reason = "tls_failure";
-        break;
-    case ERRNO_AUTHFAIL:
-    case ERRNO_AUTHPROB:
-        reason = "auth_failure";
-        break;
-    case ERRNO_NOROUTER:
-        reason = "no_route";
-        break;
-    case ERRNO_EXIMQUOTA:
-    case EDQUOT:
-        reason = "mailbox_full";
-        break;
-    case ENOSPC:
-        reason = "local";
-        break;
-    default:
-        break;
-    }
-    if (failed)
+    if (failed) {
+        const char *reason = errno_reason(addr->basic_errno);
         put_attr(r, "reason", reason ? reason : diagnostic_hint(msg));
+    }
     if (observer_audit_smtp &&
         (addr->host_used ||
          (addr->transport && (!strcmp((const char *)addr->transport->drinst.driver_name, "smtp") ||
@@ -414,6 +410,21 @@ static const char *audit_kind(const char *event, bool delivery) {
     return NULL;
 }
 
+static const char *acl_stage(int where) {
+    switch (where) {
+    case ACL_WHERE_MAIL:
+        return "MAIL";
+    case ACL_WHERE_RCPT:
+        return "RCPT";
+    case ACL_WHERE_PREDATA:
+        return "DATA";
+    case ACL_WHERE_DATA:
+        return "after DATA";
+    default:
+        return "ACL";
+    }
+}
+
 static void audit_capture(const char *event, const char *id, const uschar *data,
                           const char *details) {
     audit_record r = {0};
@@ -442,12 +453,7 @@ static void audit_capture(const char *event, const char *id, const uschar *data,
             if (observer_audit_envelope && recipients_count > 0)
                 put_attr(&r, "recipient", (const char *)recipients_list[0].address);
         } else if (acl) {
-            const char *stage = observer_acl_where == ACL_WHERE_RCPT      ? "RCPT"
-                                : observer_acl_where == ACL_WHERE_MAIL    ? "MAIL"
-                                : observer_acl_where == ACL_WHERE_DATA    ? "after DATA"
-                                : observer_acl_where == ACL_WHERE_PREDATA ? "DATA"
-                                                                          : "ACL";
-            put_attr(&r, "stage", stage);
+            put_attr(&r, "stage", acl_stage(observer_acl_where));
             if (observer_audit_envelope && observer_acl_where == ACL_WHERE_RCPT)
                 put_attr(&r, "recipient", (const char *)observer_acl_recipient);
             smtp_result(&r, (const char *)data);

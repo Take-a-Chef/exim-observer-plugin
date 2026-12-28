@@ -140,6 +140,22 @@ static bool valid_field(const exob_field *f, const struct field_rule *r) {
 static bool valid_range(exob_range r) {
     return r.min.major == r.max.major && r.min.minor <= r.max.minor;
 }
+static const struct message_rule *find_message(uint16_t type) {
+    for (size_t i = 0; i < sizeof(message_rules) / sizeof(message_rules[0]); ++i) {
+        if (message_rules[i].type == type) {
+            return &message_rules[i];
+        }
+    }
+    return NULL;
+}
+static const struct field_rule *find_field(uint16_t id) {
+    for (size_t i = 0; i < sizeof(field_rules) / sizeof(field_rules[0]); ++i) {
+        if (field_rules[i].id == id) {
+            return &field_rules[i];
+        }
+    }
+    return NULL;
+}
 uint16_t exob_validate(const exob_frame *frame) {
     if (frame == NULL) {
         return EXOB_ERROR_INVALID_FRAME;
@@ -150,13 +166,7 @@ uint16_t exob_validate(const exob_frame *frame) {
     if (frame->flags != 0 || frame->field_count > EXOB_MAX_FIELDS) {
         return EXOB_ERROR_INVALID_FRAME;
     }
-    const struct message_rule *rule = NULL;
-    for (size_t i = 0; i < sizeof(message_rules) / sizeof(message_rules[0]); ++i) {
-        if (message_rules[i].type == frame->type) {
-            rule = &message_rules[i];
-            break;
-        }
-    }
+    const struct message_rule *rule = find_message(frame->type);
     if (rule == NULL) {
         return EXOB_ERROR_UNSUPPORTED_MESSAGE;
     }
@@ -177,13 +187,7 @@ uint16_t exob_validate(const exob_frame *frame) {
             return EXOB_ERROR_INVALID_FRAME;
         }
         size += 4u + f->length;
-        const struct field_rule *r = NULL;
-        for (size_t j = 0; j < sizeof(field_rules) / sizeof(field_rules[0]); ++j) {
-            if (field_rules[j].id == f->id) {
-                r = &field_rules[j];
-                break;
-            }
-        }
+        const struct field_rule *r = find_field(f->id);
         if (r == NULL) {
             if ((f->id & 0x8000u) != 0) {
                 return EXOB_ERROR_INVALID_REQUEST;
