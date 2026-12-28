@@ -10,7 +10,7 @@ override CFLAGS += -std=c11 $(WARNINGS)
 C_SOURCES := c/src/codec.c c/src/validation.c
 C_HEADERS := $(wildcard include/*.h c/include/*.h c/src/*.inc)
 C_TESTS := build/test_codec build/test_validation build/test_vectors
-.PHONY: all generate check-generated validate-spec fmt fmt-check lint lint-c lint-docs test test-c test-vectors test-compat test-sanitize check fuzz-c fuzz-smoke clean tools-check
+.PHONY: all generate check-generated validate-spec fmt fmt-check lint lint-c lint-docs test test-c test-vectors test-sanitize check fuzz-c fuzz-smoke clean tools-check
 all: test
 build:
 	mkdir -p build
@@ -33,7 +33,6 @@ test-c: $(C_TESTS)
 test: test-c
 test-vectors:
 	./scripts/check-testvectors.sh
-test-compat: test-vectors
 lint-c: build/vectors.inc
 	clang-tidy $(C_SOURCES) c/tests/test_codec.c c/tests/test_validation.c c/tests/test_vectors.c fuzz/c/decode.c -- $(CPPFLAGS) -std=c11
 	cppcheck --enable=warning,style,performance,portability --error-exitcode=1 --inline-suppr --std=c11 --suppress=missingIncludeSystem $(CPPFLAGS) $(C_SOURCES) c/tests/test_codec.c c/tests/test_validation.c c/tests/test_vectors.c fuzz/c/decode.c
@@ -41,7 +40,7 @@ lint-docs:
 	yamllint -c .yamllint.yml spec ../.github ../.clang-format ../.clang-tidy .markdownlint.yaml .yamllint.yml
 	./node_modules/.bin/markdownlint-cli2 '**/*.md' '!node_modules/**'
 lint: lint-c lint-docs
-check: fmt-check validate-spec check-generated lint test test-vectors test-compat
+check: fmt-check validate-spec check-generated lint test test-vectors
 test-sanitize: CC = clang
 test-sanitize: build/vectors.inc | build
 	@set -e; for name in codec validation vectors; do \

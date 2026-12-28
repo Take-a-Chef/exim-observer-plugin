@@ -19,7 +19,7 @@ under build/. It never derives expectations from the codec being tested.
 The language-neutral files can also be consumed by implementations in other
 repositories; this repository does not run cross-language integration tests.
 
-Run `make test-vectors` and `make test-compat`. Update experimental goldens only
+Run `make test-vectors`. Update experimental goldens only
 through an intentional reviewed change (the initial recipe is
 `python3 tools/create-vectors.py`, followed by `make fmt`). `make generate` does
 not rewrite fixtures. Do not run the initial recipe to overwrite stable releases;

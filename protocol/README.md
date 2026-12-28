@@ -37,7 +37,6 @@ network. Run them in this directory:
 ```sh
 make test
 make test-vectors
-make test-compat
 ```
 
 After installing the documented development tools:
