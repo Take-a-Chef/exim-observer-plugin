@@ -9,7 +9,7 @@ uses the host Exim/spool. C11 is used for the plugin; Exim itself uses GNU C11.
 Required: Python >=3.12, GNU make, patch, GCC, Clang, libc development headers,
 libgdbm development files, and PCRE2 development files including pcre2-config.
 Checks additionally require clang-format **18.1.8**, clang-tidy and cppcheck. The
-protocol checks also need PyYAML, yamllint, and Node.js 22 or later with npm for the
+protocol checks also need PyYAML, yamllint, and Node.js 22 or later with pnpm 12 for the
 pinned Prettier and markdownlint-cli2. No C runtime dependencies are
 added beyond libc and Exim's native dynamic-loader mechanism.
 
@@ -22,7 +22,7 @@ not implied by local test results. Inspect tool versions with `gcc --version`,
 Both Makefiles recognize explicitly installed tools under `.tools/venv/bin` and
 `.tools/bin`. They do not install them. For a clean Ubuntu setup, install
 build-essential, clang, clang-tidy, cppcheck, libgdbm-dev, libpcre2-dev,
-python3-venv, yamllint, Node.js and npm. This opt-in script uses the network to
+python3-venv, yamllint, Node.js and pnpm 12. This opt-in script uses the network to
 install the exact formatters and PyYAML of CI under ignored directories.
 
 ```sh

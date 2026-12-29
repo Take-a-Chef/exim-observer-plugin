@@ -6,8 +6,11 @@ runs:
     - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
       with:
         node-version: "24"
-        cache: npm
-        cache-dependency-path: protocol/package-lock.json
+    - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      with:
+        package_json_file: protocol/package.json
+        cache: true
+        cache_dependency_path: protocol/pnpm-lock.yaml
     - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
       with:
         python-version: "3.12"

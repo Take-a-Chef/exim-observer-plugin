@@ -1,6 +1,7 @@
 {
   "name": "exim-observer-protocol-dev",
   "private": true,
+  "packageManager": "pnpm@12.31.0",
   "version": "0.0.0",
   "description": "Pinned documentation formatting tools; no runtime dependencies",
   "devDependencies": {
